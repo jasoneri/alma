@@ -30,10 +30,31 @@ func (a *App) main(c *ui.Context, p *theme.Palette) {
 	pane := ui.Column(c).Grow(1).MinWidth(0).Clip().FillHeight()
 	if qq2006On() {
 		pane.Background(ui.Transparent) // show w3Root's classic QQ metallic desktop mat behind independent chat windows
-	} else if p == paletteLightCanvas || vbMica {
-		pane.Background(vbMainFill(p)) // light paper canvas, opaque over Mica, or smoked glass on macOS Dark
+	} else if a.bgCoverActive {
+		if a.mainShowingHerdrTerminal() {
+			prevPainted := a.bgPaintedOnMain
+			a.bgPaintedOnMain = true
+			defer func() { a.bgPaintedOnMain = prevPainted }()
+		}
+	} else {
+		isHerdrTerm := a.mainShowingHerdrTerminal()
+		bg, useTc, active := a.activeMainBgLayer(p)
+		if p == paletteLightCanvas || vbMica || active {
+			pane.Background(vbMainFill(p)) // light paper canvas, opaque over Mica, wallpapers, or smoked glass on macOS Dark
+		}
+		if bg.active() {
+			pane.Draw(func(pt *ui.Painter, r ui.Rect) {
+				termBgPaint(pt, r, bg)
+			})
+			if isHerdrTerm {
+				prevPainted := a.bgPaintedOnMain
+				a.bgPaintedOnMain = true
+				defer func() { a.bgPaintedOnMain = prevPainted }()
+			}
+		} else if useTc {
+			a.tcBgPaint(pane, p)
+		}
 	}
-	a.tcBgPaint(pane, p)                                    // tc_bg.go: the theme's background image
 	a.cgRevealFade(c, pane, cgRevContent).Children(func() { // cg_reveal.go
 		defer a.swipeHandle(c, p, pane) // two-finger back/forward (ux11_swipe.go)
 		// The socket dropped: Reconnecting… (ux4_conn.go). Built after
