@@ -242,6 +242,7 @@ export interface AppSettings {
     keybindings: {
         newChatThread: string;
         quickChat: string;
+        clipboardTranslate?: string;
         searchThreads: string;
         sendMessage: string;
         openSettings: string;
