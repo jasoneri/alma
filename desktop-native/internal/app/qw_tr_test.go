@@ -991,7 +991,7 @@ func TestQwTrVisualShots(t *testing.T) {
 	ttDark.Advance(100 * time.Millisecond)
 	ttDark.Frame()
 	assertNoOverlaps("dark-translate", ttDark, []string{"复制", "简体中文", "group/pro", "翻译", "追问"})
-	if px := ttDark.Image().RGBAAt(qwTrWinW, 180); int(px.R)+int(px.G)+int(px.B) > 180 {
+	if px := ttDark.Image().RGBAAt(qwTrWinW, 280); int(px.R)+int(px.G)+int(px.B) > 180 {
 		t.Errorf("dark-translate card interior too bright: %v", px)
 	}
 	saveShot("dark-translate", ttDark)
@@ -1037,7 +1037,7 @@ func TestQwTrVisualShots(t *testing.T) {
 	ttLight.Advance(100 * time.Millisecond)
 	ttLight.Frame()
 	assertNoOverlaps("light-translate", ttLight, []string{"复制", "简体中文", "group/pro", "翻译", "追问"})
-	if px := ttLight.Image().RGBAAt(qwTrWinW, 180); int(px.R)+int(px.G)+int(px.B) < 600 {
+	if px := ttLight.Image().RGBAAt(qwTrWinW, 280); int(px.R)+int(px.G)+int(px.B) < 600 {
 		t.Errorf("light-translate card interior too dark: %v", px)
 	}
 	saveShot("light-translate", ttLight)
