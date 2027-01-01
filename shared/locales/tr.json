@@ -5664,7 +5664,10 @@
     "expand": "Alma'da aç",
     "askPlaceholder": "Bunun hakkında Alma'ya sor...",
     "sendAsk": "Alma'da sor",
-    "failed": "Çevrilemedi — tekrar deneyin."
+    "failed": "Çevrilemedi — tekrar deneyin.",
+    "chooseModel": "Model seç",
+    "defaultModel": "Varsayılan",
+    "searchModels": "Model ara..."
   },
   "references": {
     "kinds": {

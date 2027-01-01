@@ -5713,7 +5713,10 @@
         "expand": "Открыть в Alma",
         "askPlaceholder": "Спросить Alma об этом...",
         "sendAsk": "Спросить в Alma",
-        "failed": "Не удалось перевести — попробуйте снова."
+        "failed": "Не удалось перевести — попробуйте снова.",
+        "chooseModel": "Выбрать модель",
+        "defaultModel": "По умолчанию",
+        "searchModels": "Поиск моделей..."
     },
     "references": {
         "kinds": {

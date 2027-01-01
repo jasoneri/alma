@@ -5663,7 +5663,10 @@
         "expand": "Mở trong Alma",
         "askPlaceholder": "Hỏi Alma về nội dung này...",
         "sendAsk": "Gửi câu hỏi tới Alma",
-        "failed": "Không thể dịch — hãy thử lại."
+        "failed": "Không thể dịch — hãy thử lại.",
+        "chooseModel": "Chọn mô hình",
+        "defaultModel": "Mặc định",
+        "searchModels": "Tìm mô hình..."
     },
     "references": {
         "kinds": {

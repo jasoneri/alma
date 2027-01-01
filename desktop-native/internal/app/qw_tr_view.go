@@ -265,6 +265,8 @@ func (a *App) qwTrFooter(c *ui.Context, p *theme.Palette, st *qwTr) {
 			})
 			if lb.Clicked() {
 				st.suppress = time.Now().Add(350 * time.Millisecond)
+				st.modelOpen = false
+				st.modelQuery = ""
 				st.langOpen = !st.langOpen
 			}
 			if st.langOpen {
@@ -274,13 +276,44 @@ func (a *App) qwTrFooter(c *ui.Context, p *theme.Palette, st *qwTr) {
 
 		ui.Box(c).Grow(1).MinWidth(8)
 
-		// Right actions: compact model badge + circular accent primary button
+		// Right actions: interactive model selector pill + circular accent primary button
 		ui.Row(c.Key("tr-footer-right")).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if st.modelLabel != "" {
-				ui.Text(c, st.modelLabel).
+			modelLabel := a.qwTrActiveModelLabel(st)
+			mb := ui.ButtonBase(c.Key("tr-model")).Height(26).Radius(8).Padding(0, 8).Gap(4).
+				MaxWidth(156).AlignItems(ui.Center).Justify(ui.Center).
+				Label(T("clipboardTranslate.chooseModel", "Choose model")).
+				Tooltip(T("clipboardTranslate.chooseModel", "Choose model")).
+				Cursor(ui.CursorPointer)
+			mFg := p.MutedForeground
+			if mb.Hovered() || st.modelOpen {
+				mbg := p.Muted
+				if p.Dark {
+					mbg = p.Secondary
+				}
+				if st.modelOpen {
+					mbg = p.Accent
+				}
+				mb.Background(mbg)
+				mFg = p.Foreground
+			}
+			mb.Transition(colorFade(hoverDuration)).Children(func() {
+				ui.Text(c, modelLabel).
 					FontSize(11.5).LineHeight(1.2).FontWeight(500).
-					TextColor(p.MutedForeground).
-					NoWrap().Ellipsis("…").MaxWidth(118)
+					TextColor(mFg).
+					NoWrap().Ellipsis("…").MaxWidth(124)
+				ui.Icon(c, icChevDown).Size(11, 11).TextColor(mFg).Shrink(0)
+			})
+			if mb.Clicked() {
+				st.suppress = time.Now().Add(350 * time.Millisecond)
+				st.langOpen = false
+				st.modelOpen = !st.modelOpen
+				if st.modelOpen {
+					st.modelQuery = ""
+					st.focusModelSearch = true
+				}
+			}
+			if st.modelOpen {
+				a.qwTrModelPicker(c, p, st, mb)
 			}
 
 			isAsk := st.mode == qwTrModeAsk
@@ -349,6 +382,131 @@ func (a *App) qwTrLangPicker(c *ui.Context, p *theme.Palette, st *qwTr, anchor u
 		})
 		if panel.PressedOutside() {
 			st.langOpen = false
+		}
+	})
+}
+
+func (a *App) qwTrModelPicker(c *ui.Context, p *theme.Palette, st *qwTr, anchor ui.Element) {
+	T := i18n.T
+	models := a.qwTrAvailableModels(st.modelQuery)
+	showSearch := len(a.models) > 5 || st.modelQuery != ""
+	ui.Overlay(c, func() {
+		panel := ui.Box(c.Key("tr-model-pop")).Role(ui.RolePopup).
+			AttachTo(anchor, ui.AnchorTopRight, ui.AnchorBottomRight).Margin(0, 0, 6, 0).
+			Width(244).MaxHeight(210).Radius(12).Padding(4).
+			Background(p.Popover).Border(1, p.Border).
+			Shadow(0, 8, 20, -4, ui.RGBA(0, 0, 0, 0.25))
+		panel.Children(func() {
+			ui.Column(c.Key("tr-model-col")).FillWidth().Gap(3).Children(func() {
+				if showSearch {
+					searchBg := p.Muted.Alpha(0.55)
+					if p.Dark {
+						searchBg = p.Secondary.Alpha(0.55)
+					}
+					ui.Row(c.Key("tr-model-search-box")).FillWidth().Height(26).Radius(7).Padding(0, 8).
+						Background(searchBg).AlignItems(ui.Center).Children(func() {
+						in := ui.TextInputBase(c.Key("tr-model-search"), &st.modelQuery).
+							PlainSelection().FontSize(12).TextColor(p.PopoverForeground).
+							Placeholder(T("clipboardTranslate.searchModels", "Search models...")).
+							Grow(1).Height(22).
+							OnTextKey(func(k ui.TextKey) bool {
+								if k.Composing() {
+									return false
+								}
+								if k.Key == ui.KeyEscape && k.Mods == 0 {
+									st.modelOpen = false
+									st.modelQuery = ""
+									return true
+								}
+								return false
+							})
+						if st.focusModelSearch {
+							st.focusModelSearch = false
+							in.Focus()
+						}
+					})
+				}
+
+				listMaxH := float32(198)
+				if showSearch {
+					listMaxH = 168
+				}
+				ui.Scroll(c.Key("tr-model-scroll")).FillWidth().MaxHeight(listMaxH).Children(func() {
+					if strings.TrimSpace(st.modelQuery) == "" {
+						active := st.model == ""
+						row := ui.ButtonBase(c.Key("tr-model-default")).FillWidth().Height(28).Radius(7).Padding(0, 8).
+							AlignItems(ui.Center).Gap(6).
+							Label(T("clipboardTranslate.defaultModel", "Default")).Cursor(ui.CursorPointer)
+						if row.Hovered() {
+							row.Background(p.Muted)
+						} else if active {
+							row.Background(p.Sel)
+						}
+						row.Children(func() {
+							w := 400
+							if active {
+								w = 500
+							}
+							ui.Text(c, T("clipboardTranslate.defaultModel", "Default")).
+								FontSize(12).LineHeight(1.2).FontWeight(w).
+								TextColor(p.PopoverForeground).NoWrap()
+							if st.defaultModelLabel != "" {
+								ui.Text(c, st.defaultModelLabel).
+									FontSize(11).LineHeight(1.2).TextColor(p.MutedForeground).
+									Grow(1).TextAlign(ui.End).NoWrap().Ellipsis("…")
+							} else {
+								ui.Box(c).Grow(1)
+							}
+							if active {
+								ui.Icon(c, luCheck).Size(12, 12).TextColor(p.Primary).Shrink(0)
+							}
+						})
+						if row.Clicked() {
+							a.qwTrSetModel("")
+						}
+					}
+
+					for _, m := range models {
+						mKey := m.Key()
+						active := st.model == mKey
+						name := strings.TrimSpace(m.Name)
+						if name == "" {
+							name = m.ID
+						}
+						row := ui.ButtonBase(c.Key("tr-model-"+mKey)).FillWidth().Height(30).Radius(7).Padding(0, 8).
+							AlignItems(ui.Center).Gap(6).Label(name).Cursor(ui.CursorPointer)
+						if row.Hovered() {
+							row.Background(p.Muted)
+						} else if active {
+							row.Background(p.Sel)
+						}
+						row.Children(func() {
+							w := 400
+							if active {
+								w = 500
+							}
+							ui.Text(c, name).FontSize(12).LineHeight(1.2).FontWeight(w).
+								TextColor(p.PopoverForeground).Grow(1).Shrink(1).MinWidth(0).
+								TextAlign(ui.Start).NoWrap().Ellipsis("…")
+							if m.ProviderName != "" {
+								ui.Text(c, m.ProviderName).FontSize(10.5).LineHeight(1.2).
+									TextColor(p.MutedForeground).MaxWidth(76).
+									NoWrap().Ellipsis("…").Shrink(0)
+							}
+							if active {
+								ui.Icon(c, luCheck).Size(12, 12).TextColor(p.Primary).Shrink(0)
+							}
+						})
+						if row.Clicked() {
+							a.qwTrSetModel(mKey)
+						}
+					}
+				})
+			})
+		})
+		if panel.PressedOutside() {
+			st.modelOpen = false
+			st.modelQuery = ""
 		}
 	})
 }

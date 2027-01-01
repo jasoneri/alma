@@ -877,6 +877,162 @@ func TestQwTrAskAndExpandHandoff(t *testing.T) {
 	}
 }
 
+// 9b. Model Switcher in Floating Popup: clicking model pill opens overlay, Esc
+// closes picker first without hiding popup, blur respects modelOpen, picking a
+// model persists settings.liveTranslation.model and re-translates fresh with 0
+// threads, and Ask/Expand carries the chosen model onto main.draftModel.
+func TestQwTrModelSwitchingAndPromotion(t *testing.T) {
+	i18n.SetLanguage("zh")
+	const src = "needs_extension_load: false"
+
+	var mu sync.Mutex
+	var liveModels []string
+	var liveFresh []bool
+	var liveForce []bool
+	var persistedModel string
+	var settingsUpdates atomic.Int64
+
+	h := newQwTrHarness(t, src, func(h *qwTrHarness, w http.ResponseWriter, r *http.Request) bool {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/api/translate/live":
+			var body struct {
+				Model string `json:"model"`
+				Fresh bool   `json:"fresh"`
+				Force bool   `json:"force"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			mu.Lock()
+			liveModels = append(liveModels, body.Model)
+			liveFresh = append(liveFresh, body.Fresh)
+			liveForce = append(liveForce, body.Force)
+			mu.Unlock()
+			out := "默认模型译文"
+			used := "magpie:group/pro"
+			if body.Model == "magpie:gemini-4-neon" {
+				out = "Neon 模型译文：无需加载扩展"
+				used = body.Model
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"translations": []string{out},
+				"skipped":      []bool{false},
+				"hits":         0,
+				"model":        used,
+			})
+			return true
+		case r.URL.Path == "/api/translate/live/model":
+			_, _ = w.Write([]byte(`{"model":"magpie:group/pro","from":"toolModel","label":"Magpie:group/pro"}`))
+			return true
+		case r.URL.Path == "/api/settings" && (r.Method == http.MethodPut || r.Method == http.MethodPatch):
+			var patch map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&patch)
+			if lt, ok := patch["liveTranslation"].(map[string]any); ok {
+				if m, ok := lt["model"].(string); ok {
+					mu.Lock()
+					persistedModel = m
+					mu.Unlock()
+				}
+			}
+			settingsUpdates.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+			return true
+		case r.URL.Path == "/api/settings" && r.Method == http.MethodGet:
+			_, _ = w.Write([]byte(`{"liveTranslation":{"target":"zh-Hans"}}`))
+			return true
+		}
+		return false
+	})
+
+	h.a.models = []api.Model{
+		{ID: "group/pro", Name: "group/pro", ProviderID: "magpie", ProviderName: "Magpie"},
+		{ID: "gemini-4-neon", Name: "Gemini 4 Neon", ProviderID: "magpie", ProviderName: "Magpie"},
+	}
+
+	tt := ui.NewTester(h.a.qwTrView, qwTrWinW, qwTrWinH)
+	tt.SetScale(2)
+	tt.SetDark(true)
+
+	h.a.qwTrOpen()
+	st := h.a.qwTrState()
+	h.until("initial translation", 5*time.Second, tt, func() bool {
+		return !st.loading && st.translated == "默认模型译文"
+	})
+
+	// Open model picker via state/UI, verify blur does NOT dismiss while open, and 1st Esc closes picker only.
+	st.modelOpen = true
+	st.suppress = time.Now().Add(-time.Second)
+	tt.Frame()
+	if !tt.HasText("Gemini 4 Neon") {
+		t.Fatalf("model picker missing expected model row; texts=%v", tt.Texts())
+	}
+	h.a.qwTrBlur()
+	h.drain()
+	if !st.visible || st.closed {
+		t.Fatal("blur dismissed popup while model picker was open")
+	}
+	h.a.qwTrHandleEscape()
+	if st.modelOpen {
+		t.Fatal("first Esc must close model picker")
+	}
+	if !st.visible || st.closed {
+		t.Fatal("first Esc closed entire popup instead of only closing model picker")
+	}
+
+	// Switch model -> persists liveTranslation.model and re-translates fresh with 0 threads.
+	h.a.qwTrSetModel("magpie:gemini-4-neon")
+	h.until("re-translated with new model", 5*time.Second, tt, func() bool {
+		return !st.loading && st.translated == "Neon 模型译文：无需加载扩展"
+	})
+	h.until("persisted liveTranslation.model", 3*time.Second, tt, func() bool {
+		return settingsUpdates.Load() >= 1
+	})
+
+	mu.Lock()
+	gotModels := append([]string(nil), liveModels...)
+	gotFresh := append([]bool(nil), liveFresh...)
+	gotForce := append([]bool(nil), liveForce...)
+	gotPersisted := persistedModel
+	mu.Unlock()
+
+	if len(gotModels) != 2 || gotModels[0] != "" || gotModels[1] != "magpie:gemini-4-neon" {
+		t.Fatalf("unexpected model sequence: %v", gotModels)
+	}
+	if gotFresh[0] || !gotFresh[1] || !gotForce[1] {
+		t.Fatalf("expected fresh=true & force=true on model switch, got fresh=%v force=%v", gotFresh, gotForce)
+	}
+	if gotPersisted != "magpie:gemini-4-neon" {
+		t.Fatalf("persisted liveTranslation.model = %q, want magpie:gemini-4-neon", gotPersisted)
+	}
+	if h.a.qwTrActiveModelLabel(st) != "Gemini 4 Neon" {
+		t.Fatalf("active model label = %q, want Gemini 4 Neon", h.a.qwTrActiveModelLabel(st))
+	}
+	if h.threadReqs.Load() != 0 {
+		t.Fatalf("switching models must create 0 threads, got %d", h.threadReqs.Load())
+	}
+
+	// Expanding carries the selected model onto main.draftModel.
+	h.a.qwTrExpand()
+	if h.a.draftModel != "magpie:gemini-4-neon" || st.lastPromotedModel != "magpie:gemini-4-neon" {
+		t.Fatalf("Expand did not carry chosen model: draftModel=%q lastPromotedModel=%q", h.a.draftModel, st.lastPromotedModel)
+	}
+
+	// Switching back to Default clears model override.
+	h.a.qwTrOpen()
+	h.until("re-opened with persisted model", 5*time.Second, tt, func() bool {
+		return !st.loading && st.model == "magpie:gemini-4-neon"
+	})
+	h.a.qwTrSetModel("")
+	if st.model != "" {
+		t.Fatalf("expected st.model cleared on Default, got %q", st.model)
+	}
+	h.until("re-translated with default model", 5*time.Second, tt, func() bool {
+		return !st.loading && st.translated == "默认模型译文"
+	})
+	if h.threadReqs.Load() != 0 {
+		t.Fatalf("reverting to default model must create 0 threads, got %d", h.threadReqs.Load())
+	}
+}
+
 func qwTrRectsOverlap(a, b ui.Rect) bool {
 	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 }
@@ -1059,4 +1215,29 @@ func TestQwTrVisualShots(t *testing.T) {
 		t.Errorf("dark-empty hint missing: %v", ttEmpty.Texts())
 	}
 	saveShot("dark-empty", ttEmpty)
+
+	// 5) dark-model-picker.png
+	aPick, ttPick := makeApp(true)
+	aPick.models = []api.Model{
+		{ID: "group/pro", Name: "group/pro", ProviderID: "magpie", ProviderName: "Magpie"},
+		{ID: "gemini-4-neon", Name: "Gemini 4 Neon", ProviderID: "magpie", ProviderName: "Magpie"},
+		{ID: "gemini-4-carbon", Name: "Gemini 4 Carbon", ProviderID: "magpie", ProviderName: "Magpie"},
+		{ID: "claude-opus-5-5", Name: "Claude Opus 5.5", ProviderID: "zed", ProviderName: "Zed"},
+	}
+	stP := aPick.qwTrState()
+	stP.visible = true
+	stP.mode = qwTrModeTranslate
+	stP.source = sampleSrc
+	stP.translated = sampleTr
+	stP.target = "zh-Hans"
+	stP.defaultModelLabel = "group/pro"
+	stP.modelLabel = "group/pro"
+	stP.modelOpen = true
+	ttPick.Frame()
+	ttPick.Advance(100 * time.Millisecond)
+	ttPick.Frame()
+	if !ttPick.HasText("Gemini 4 Neon") || !ttPick.HasText("默认") {
+		t.Errorf("dark-model-picker missing expected rows: %v", ttPick.Texts())
+	}
+	saveShot("dark-model-picker", ttPick)
 }

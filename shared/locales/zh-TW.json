@@ -5684,7 +5684,10 @@
         "expand": "轉入主視窗對話",
         "askPlaceholder": "針對這段內容繼續問 Alma...",
         "sendAsk": "傳送追問",
-        "failed": "翻譯失敗，請重試。"
+        "failed": "翻譯失敗，請重試。",
+        "chooseModel": "切換模型",
+        "defaultModel": "預設",
+        "searchModels": "搜尋模型..."
     },
     "references": {
         "kinds": {

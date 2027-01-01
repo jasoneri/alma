@@ -5705,7 +5705,10 @@
         "expand": "Alma에서 열기",
         "askPlaceholder": "이 내용에 대해 Alma에게 질문해 보세요...",
         "sendAsk": "Alma에게 질문",
-        "failed": "번역하지 못했어요. 다시 시도해 주세요."
+        "failed": "번역하지 못했어요. 다시 시도해 주세요.",
+        "chooseModel": "모델 선택",
+        "defaultModel": "기본값",
+        "searchModels": "모델 검색..."
     },
     "references": {
         "kinds": {

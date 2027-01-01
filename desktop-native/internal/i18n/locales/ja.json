@@ -5647,7 +5647,10 @@
         "expand": "Alma で開く",
         "askPlaceholder": "この内容について Alma に質問...",
         "sendAsk": "Alma に質問する",
-        "failed": "翻訳できませんでした。もう一度お試しください。"
+        "failed": "翻訳できませんでした。もう一度お試しください。",
+        "chooseModel": "モデルを選択",
+        "defaultModel": "デフォルト",
+        "searchModels": "モデルを検索..."
     },
     "references": {
         "kinds": {

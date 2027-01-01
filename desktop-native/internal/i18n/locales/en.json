@@ -5707,7 +5707,10 @@
         "expand": "Open in Alma",
         "askPlaceholder": "Ask Alma about this...",
         "sendAsk": "Ask in Alma",
-        "failed": "Could not translate — try again."
+        "failed": "Could not translate — try again.",
+        "chooseModel": "Choose model",
+        "defaultModel": "Default",
+        "searchModels": "Search models..."
     },
     "references": {
         "kinds": {

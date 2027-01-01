@@ -58,10 +58,15 @@ type qwTr struct {
 	seq    uint64
 	cancel context.CancelFunc
 
-	modelLabel    string
-	modelKnown    bool
-	modelFetching bool
-	modelAskedAt  time.Time
+	model             string // selected "providerId:modelId"; "" follows liveTranslation/toolModel default
+	modelLabel        string
+	defaultModelLabel string
+	modelKnown        bool
+	modelFetching     bool
+	modelAskedAt      time.Time
+	modelOpen         bool
+	modelQuery        string
+	focusModelSearch  bool
 
 	copiedUntil time.Time
 	langOpen    bool
@@ -70,6 +75,7 @@ type qwTr struct {
 
 	lastPromotedPrompt   string
 	lastPromotedAutoSend bool
+	lastPromotedModel    string
 }
 
 // Package-level hooks so unit tests run with zero OS clipboard or window side effects.
@@ -159,9 +165,19 @@ func (a *App) qwTrOpen() {
 	st.mode = qwTrModeTranslate
 	st.focusAsk = false
 	st.langOpen = false
+	st.modelOpen = false
+	st.modelQuery = ""
+	st.focusModelSearch = false
 	st.askDraft = ""
 	st.copiedUntil = time.Time{}
 	st.suppress = time.Now().Add(350 * time.Millisecond)
+	if cfgModel := main.qwTrConfiguredModel(); cfgModel != "" {
+		st.model = cfgModel
+		st.modelLabel = main.qwTrModelDisplayName(cfgModel)
+	} else if st.model != "" {
+		st.model = ""
+		st.modelLabel = st.defaultModelLabel
+	}
 
 	main.qwTrShowWindow(st)
 	main.qwTrTranslate(src, st.target)
@@ -234,6 +250,8 @@ func (a *App) qwTrShowWindow(st *qwTr) {
 				st.visible = false
 				st.closed = true
 				st.langOpen = false
+				st.modelOpen = false
+				st.modelQuery = ""
 				st.win = nil
 			}
 		})
@@ -247,6 +265,10 @@ func (a *App) qwTrShowWindow(st *qwTr) {
 // 2) fallback to POST /api/refs/translate if LiveTranslate skips it or returns nil.
 // Empty/whitespace clipboard text makes zero HTTP requests.
 func (a *App) qwTrTranslate(src, target string) {
+	a.qwTrTranslateOpts(src, target, false)
+}
+
+func (a *App) qwTrTranslateOpts(src, target string, fresh bool) {
 	main := a.qwTrMain()
 	if main == nil {
 		return
@@ -285,10 +307,18 @@ func (a *App) qwTrTranslate(src, target string) {
 	reqCtx, cancel := context.WithTimeout(main.ctxOrBg(), qwTrReqTimeout)
 	st.cancel = cancel
 	dst := st.target
+	modelKey := strings.TrimSpace(st.model)
 
 	go func() {
 		defer cancel()
-		res, err := client.LiveTranslate(reqCtx, []string{trimmed}, ltAuto, dst)
+		opts := api.LiveTranslateOpts{
+			Source: ltAuto,
+			Target: dst,
+			Model:  modelKey,
+			Fresh:  fresh,
+			Force:  modelKey != "",
+		}
+		res, err := client.LiveTranslateWithOpts(reqCtx, []string{trimmed}, opts)
 		if reqCtx.Err() != nil {
 			return
 		}
@@ -327,7 +357,7 @@ func (a *App) qwTrTranslate(src, target string) {
 			}
 			cur.loading = false
 			cur.cancel = nil
-			if usedModel != "" && cur.modelLabel == "" {
+			if usedModel != "" && cur.model == "" && cur.modelLabel == "" {
 				cur.modelLabel = qwTrCompactModelLabel("", usedModel)
 			}
 			if err != nil {
@@ -365,13 +395,133 @@ func (a *App) qwTrFetchModel(client *api.Client) {
 			cur.modelFetching = false
 			if err == nil {
 				cur.modelKnown = true
-				if lbl := qwTrCompactModelLabel(info.Label, info.Model); lbl != "" {
+				lbl := qwTrCompactModelLabel(info.Label, info.Model)
+				if info.From != "liveTranslation" && lbl != "" {
+					cur.defaultModelLabel = lbl
+				} else if cur.defaultModelLabel == "" && lbl != "" {
+					cur.defaultModelLabel = lbl
+				}
+				if cur.model == "" && lbl != "" {
 					cur.modelLabel = lbl
 				}
 				cur.invalidate()
 			}
 		})
 	}()
+}
+
+// qwTrConfiguredModel reads settings.liveTranslation.model if configured.
+func (a *App) qwTrConfiguredModel() string {
+	s, _ := a.settingAt("liveTranslation.model").(string)
+	return strings.TrimSpace(s)
+}
+
+// qwTrModelDisplayName resolves a "providerId:modelId" key to a compact display label.
+func (a *App) qwTrModelDisplayName(key string) string {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return ""
+	}
+	for _, m := range a.models {
+		if m.Key() == key {
+			if strings.TrimSpace(m.Name) != "" {
+				return strings.TrimSpace(m.Name)
+			}
+			return qwTrCompactModelLabel("", key)
+		}
+	}
+	return qwTrCompactModelLabel("", key)
+}
+
+// qwTrActiveModelLabel returns the compact text shown on the footer model selector pill.
+func (a *App) qwTrActiveModelLabel(st *qwTr) string {
+	if st == nil {
+		return i18n.T("clipboardTranslate.defaultModel", "Default")
+	}
+	if st.model != "" {
+		if lbl := a.qwTrModelDisplayName(st.model); lbl != "" {
+			return lbl
+		}
+	}
+	if strings.TrimSpace(st.modelLabel) != "" {
+		return strings.TrimSpace(st.modelLabel)
+	}
+	if strings.TrimSpace(st.defaultModelLabel) != "" {
+		return strings.TrimSpace(st.defaultModelLabel)
+	}
+	return i18n.T("clipboardTranslate.defaultModel", "Default")
+}
+
+// qwTrSetModel switches the popup's active model, persists it to settings.liveTranslation.model
+// (empty string reverts to the default tool model), and re-translates the current snapshot fresh.
+func (a *App) qwTrSetModel(key string) {
+	main := a.qwTrMain()
+	if main == nil {
+		return
+	}
+	st := main.qwTrState()
+	key = strings.TrimSpace(key)
+	prev := st.model
+	st.modelOpen = false
+	st.modelQuery = ""
+	st.focusModelSearch = false
+	st.model = key
+	if key == "" {
+		st.modelLabel = st.defaultModelLabel
+		st.modelKnown = false
+	} else {
+		st.modelLabel = main.qwTrModelDisplayName(key)
+		main.qwQcRecordUsage(key)
+	}
+
+	if main.settingsTree == nil {
+		main.settingsTree = map[string]any{}
+	}
+	setPath(main.settingsTree, "liveTranslation.model", key)
+	if main.sw.local != nil {
+		setPath(main.sw.local, "liveTranslation.model", key)
+	}
+	if main.sw.saved != nil {
+		setPath(main.sw.saved, "liveTranslation.model", key)
+	}
+	if c := main.client; c != nil {
+		go func(m string) {
+			_ = c.UpdateSettings(main.ctxOrBg(), map[string]any{"liveTranslation": map[string]any{"model": m}})
+		}(key)
+	}
+	if key == "" && main.client != nil {
+		main.qwTrFetchModel(main.client)
+	}
+
+	if prev == key && (st.translated != "" || st.loading) {
+		st.invalidate()
+		return
+	}
+	st.copiedUntil = time.Time{}
+	if st.mode == qwTrModeTranslate && strings.TrimSpace(st.source) != "" {
+		main.qwTrTranslateOpts(st.source, st.target, true)
+	} else {
+		st.invalidate()
+	}
+}
+
+// qwTrAvailableModels returns enabled models sorted by recent usage and filtered by query.
+func (a *App) qwTrAvailableModels(query string) []api.Model {
+	sorted := qwQcSortByUsage(a.models, a.qwQcUsage())
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return sorted
+	}
+	out := make([]api.Model, 0, len(sorted))
+	for _, m := range sorted {
+		if strings.Contains(strings.ToLower(m.Name), q) ||
+			strings.Contains(strings.ToLower(m.ID), q) ||
+			strings.Contains(strings.ToLower(m.ProviderName), q) ||
+			strings.Contains(strings.ToLower(m.Key()), q) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // qwTrCompactModelLabel shortens "Provider:model" into the compact model badge.
@@ -463,6 +613,8 @@ func (a *App) qwTrSetMode(mode qwTrMode) {
 	}
 	st.mode = mode
 	st.langOpen = false
+	st.modelOpen = false
+	st.modelQuery = ""
 	if mode == qwTrModeAsk {
 		st.focusAsk = true
 	}
@@ -484,6 +636,12 @@ func (a *App) qwTrToggleMode() {
 func (a *App) qwTrHandleEscape() {
 	st := a.qwTrState()
 	if st == nil {
+		return
+	}
+	if st.modelOpen {
+		st.modelOpen = false
+		st.modelQuery = ""
+		st.invalidate()
 		return
 	}
 	if st.langOpen {
@@ -511,6 +669,8 @@ func (a *App) qwTrHide() {
 	st.visible = false
 	st.closed = true
 	st.langOpen = false
+	st.modelOpen = false
+	st.modelQuery = ""
 	if st.win != nil && !st.win.IsDestroyed() {
 		st.suppress = time.Now().Add(350 * time.Millisecond)
 		st.win.Hide()
@@ -518,7 +678,7 @@ func (a *App) qwTrHide() {
 }
 
 // qwTrBlur hides the popup when focus moves elsewhere, respecting the open
-// suppress window and open target language picker.
+// suppress window and open popovers.
 func (a *App) qwTrBlur() {
 	main := a.qwTrMain()
 	if main == nil {
@@ -529,7 +689,7 @@ func (a *App) qwTrBlur() {
 		if st == nil || !st.visible || st.closed {
 			return
 		}
-		if time.Now().Before(st.suppress) || st.langOpen {
+		if time.Now().Before(st.suppress) || st.langOpen || st.modelOpen {
 			return
 		}
 		main.qwTrHide()
@@ -587,11 +747,17 @@ func (a *App) qwTrPromote(prompt string, autoSend bool) {
 		return
 	}
 	st := main.qwTrState()
+	chosenModel := strings.TrimSpace(st.model)
 	st.lastPromotedPrompt = prompt
 	st.lastPromotedAutoSend = autoSend
+	st.lastPromotedModel = chosenModel
 	main.qwTrHide()
 	main.menusShowWindow()
 	main.menusNewChatLink(prompt)
+	if chosenModel != "" {
+		main.draftModel = chosenModel
+		main.qwQcRecordUsage(chosenModel)
+	}
 	if autoSend && prompt != "" && main.client != nil && main.socket != nil {
 		main.cmpInit()
 		if main.cmpSubmit("", prompt) {

@@ -5698,7 +5698,10 @@
         "expand": "转入主窗口对话",
         "askPlaceholder": "针对这段内容继续问 Alma...",
         "sendAsk": "发送追问",
-        "failed": "翻译失败，请重试。"
+        "failed": "翻译失败，请重试。",
+        "chooseModel": "切换模型",
+        "defaultModel": "默认",
+        "searchModels": "搜索模型..."
     },
     "references": {
         "kinds": {
