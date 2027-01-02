@@ -14,6 +14,8 @@ struct ChatLine: Equatable, Sendable {
     /// The group it is listed in: a pinned chat is in its project too.
     let place: String
     var tail: Tail = .none
+    /// Its project's name before its state: it stands outside of its project.
+    var naming = false
     var unread = false
     /// Where it hangs under another chat, and the lines that show it.
     var nest = ChatNest()
@@ -48,13 +50,14 @@ struct GroupLine: Equatable, Sendable {
 enum ListLabel: Equatable, Sendable {
     /// `today`: 今天 is another day's name after midnight.
     case day(Date, today: Date)
-    case pinned, later
+    case pinned, ongoing, later
     case group(GroupLine)
 
     var id: String {
         switch self {
         case let .day(d, _): "#d\(Int(d.timeIntervalSince1970))"
         case .pinned: "#pinned"
+        case .ongoing: "#ongoing"
         case .later: "#later"
         case let .group(g): "#g\(g.key)"
         }
@@ -167,6 +170,8 @@ struct ChatLineRow<Fold: View>: View {
     let thread: ChatThread
     var tail: ChatLine.Tail = .none
     var project: String?
+    /// The project's name stands before the state, not in its place.
+    var naming = false
     var favorite = false
     /// A favorite change the computer hasn't confirmed.
     var favoritePending = false
@@ -204,11 +209,14 @@ struct ChatLineRow<Fold: View>: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             fold()
-            end
-                .font(.system(size: stateSize))
-                .foregroundStyle(Theme.Text.tertiary)
-                .lineLimit(1)
-                .layoutPriority(1)
+            HStack(spacing: 9) {
+                if naming, let project { WidthCap(width: 110) { Text(project) } }
+                end
+            }
+            .font(.system(size: stateSize))
+            .foregroundStyle(Theme.Text.tertiary)
+            .lineLimit(1)
+            .layoutPriority(1)
         }
         .padding(.vertical, 6)
         .frame(minHeight: 41)
@@ -293,6 +301,7 @@ struct ListLabelText: View {
         switch label {
         case let .day(d, today): Text(ChatDays.title(d, now: today))
         case .pinned: Text("Pinned")
+        case .ongoing: Text("Ongoing")
         case .later: Text("Later")
         case .group: EmptyView()
         }

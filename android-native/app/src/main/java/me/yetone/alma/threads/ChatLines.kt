@@ -41,6 +41,8 @@ internal sealed interface ChatLine {
          *  runs), open or folded. */
         val kids: Int = 0,
         val isLead: Boolean = false,
+        /** [project] before its state: it stands outside of its project. */
+        val naming: Boolean = false,
     ) : ChatLine {
         override val key = "$place|${thread.id}"
     }
@@ -59,6 +61,11 @@ internal sealed interface ChatLine {
 
     data class Pinned(override val first: Boolean) : Label {
         override val key = "#pinned"
+    }
+
+    /** Over the chats at work, asking for you, or not read yet. */
+    data class Ongoing(override val first: Boolean) : Label {
+        override val key = "#ongoing"
     }
 
     /** A project, a GTD section, or a Smart category. */
@@ -121,6 +128,8 @@ internal sealed interface ChatLine {
 
 internal object ChatLines {
     const val SKELETONS = 8
+    const val ONGOING = "ongoing"
+    private const val ONGOING_LIMIT = 8
 
     /** What is folded, filtered and open here. */
     data class Look(
@@ -132,6 +141,8 @@ internal object ChatLines {
         val online: Boolean = true,
         val today: LocalDate = LocalDate.now(),
         val zone: ZoneId = ZoneId.systemDefault(),
+        /** The order they stand in under Ongoing; null: that group is off. */
+        val ongoing: OngoingOrder? = null,
     )
 
     /** Whether the list stands by project: else Projects reads as Recents. */
@@ -204,6 +215,7 @@ internal object ChatLines {
                 out += ChatLine.Pinned(first = true)
                 shape.pinned.mapTo(out) { chat(it, "pinned", ChatLine.Tail.Time) }
             }
+            val up = ongoing()
             val allFolded = shape.groups.all { it.id in look.collapsed }
             for (g in shape.groups) {
                 val folded = g.id in look.collapsed && !searching
@@ -218,9 +230,29 @@ internal object ChatLines {
                 )
                 if (folded) continue
                 // The recent five, then the rest at a tap, as on the desktop.
-                chats(if (filter == 0) shape.nestedGroups[g.id].orEmpty() else ThreadGrouping.nested(threads), g.id, ThreadGrouping.RECENT_LIMIT)
+                chats(if (filter == 0) ThreadGrouping.without(up, shape.nestedGroups[g.id].orEmpty()) else ThreadGrouping.nested(threads), g.id, ThreadGrouping.RECENT_LIMIT)
                 if (threads.isEmpty() && filter != 0) out += ChatLine.FilterEmpty(g.id)
             }
+        }
+
+        /** What there is to watch, over the projects and with its project's
+         *  name. Answers the ids of those chats. */
+        private fun ongoing(): Set<String> {
+            val order = look.ongoing ?: return emptySet()
+            if (searching) return emptySet()
+            val working = shape.live.subagentWorkingIds + shape.live.workingLeadIds
+            val open = look.openId?.takeIf { it in order.ids }
+            val found = ThreadGrouping.ongoing(shape.groups.flatMap { it.threads }, working, waiting, shape.unreadIds, open)
+            val chats = order.arrange(found, waiting)
+            if (chats.isEmpty()) return emptySet()
+            val let = ONGOING in look.revealed
+            val (shown, hidden) = ThreadGrouping.folded(chats, let, open, ONGOING_LIMIT, waiting)
+            out += ChatLine.Ongoing(first = out.isEmpty())
+            shown.mapTo(out) {
+                chat(it, ONGOING, ChatLine.Tail.Time).copy(project = ThreadGrouping.project(it, shape.live.workspaces)?.displayName, naming = true)
+            }
+            if (hidden != null) out += ChatLine.More(ONGOING, hidden, let)
+            return chats.mapTo(HashSet()) { it.id }
         }
 
         private fun days() {

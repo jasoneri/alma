@@ -162,6 +162,12 @@ object ThreadGrouping {
 
     const val MAX_NEST_DEPTH = 4
 
+    /** A project's chats while [ongoing] stand over the projects: those are
+     *  not in it a second time. One with chats under it, or under another,
+     *  keeps its place as well, so a Lead's tree stays whole. */
+    fun without(ongoing: Set<String>, chats: List<NestedThread>): List<NestedThread> =
+        if (ongoing.isEmpty()) chats else chats.filter { it.depth > 0 || it.kids > 0 || it.thread.id !in ongoing }
+
     /** Places each thread whose [ChatThread.nestParentId] is present in [threads]
      *  right under that chat, indented by depth (cycle-safe). When no thread
      *  nests under another in [threads], the original order is preserved. */
@@ -300,6 +306,23 @@ object ThreadGrouping {
             out += GtdSection("label-${l.id}", GtdKind.Label(l.color), l.name.ifEmpty { "Label" }, "tag.fill", arranged(newest.filter { l.id in it.labelIds }))
         }
         return out
+    }
+
+    /**
+     * The chats that stand over the projects while there is something to
+     * watch: at work, asking for you, or answered and not read yet. [open]
+     * stays until the reader is out of it, so a chat is not pulled away while
+     * it is read (X: @Karmiator).
+     *
+     * Pinned chats stand on top already. A chat at work for a Lead that is
+     * listed is left to the Lead, unless it asks for you.
+     */
+    fun ongoing(threads: List<ChatThread>, working: Set<String>, waiting: Set<String>, unread: Set<String>, open: String?): List<ChatThread> {
+        fun works(t: ChatThread) = t.isGenerating || t.id in working
+        val found = threads.filter { (it.sidebarPinSlot ?: 0) < 1 && (it.id == open || it.id in waiting || works(it) || it.id in unread) }
+        if (found.none { it.leadParentId != null }) return found
+        val ids = found.mapTo(HashSet()) { it.id }
+        return found.filter { it.leadParentId !in ids || it.id == open || it.id in waiting || !works(it) }
     }
 
     fun pinned(threads: List<ChatThread>): List<ChatThread> =

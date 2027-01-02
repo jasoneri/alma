@@ -143,6 +143,24 @@ enum ThreadGrouping {
         return (shown, hidden > 0 ? hidden : nil)
     }
 
+    /// The chats that stand over the projects while there is something to
+    /// watch: at work, asking for you, or answered and not read yet. `open`
+    /// stays until the reader is out of it, so a chat is not pulled away
+    /// while it is read (X: @Karmiator).
+    ///
+    /// Pinned chats stand on top already. A chat at work for a Lead that is
+    /// listed is left to the Lead, unless it asks for you.
+    static func ongoing(_ threads: [ChatThread], working: Set<String>, waiting: Set<String>, unread: (ChatThread) -> Bool, open: String?) -> [ChatThread] {
+        func works(_ t: ChatThread) -> Bool { t.isGenerating || working.contains(t.id) }
+        let found = threads.filter { ($0.sidebarPinSlot ?? 0) < 1 && ($0.id == open || waiting.contains($0.id) || works($0) || unread($0)) }
+        guard found.contains(where: { $0.leadParentId != nil }) else { return found }
+        let ids = Set(found.map(\.id))
+        return found.filter { t in
+            guard let lead = t.leadParentId, ids.contains(lead) else { return true }
+            return t.id == open || waiting.contains(t.id) || !works(t)
+        }
+    }
+
     /// Desktop sidebar pins (slots 1…3), in slot order.
     static func pinned(_ threads: [ChatThread]) -> [ChatThread] {
         threads.filter { ($0.sidebarPinSlot ?? 0) >= 1 && ($0.sidebarPinSlot ?? 0) <= 3 }
@@ -163,6 +181,13 @@ enum ThreadGrouping {
     }
 
     static let maxNestDepth = 4
+
+    /// A project's chats while `ongoing` stand over the projects: those are
+    /// not in it a second time. One with chats under it, or under another,
+    /// keeps its place as well, so a Lead's tree stays whole.
+    static func without(_ ongoing: Set<String>, in chats: [NestedThread]) -> [NestedThread] {
+        ongoing.isEmpty ? chats : chats.filter { $0.depth > 0 || $0.kids > 0 || !ongoing.contains($0.id) }
+    }
 
     /// Places each thread whose `nestParentId` is present in `threads` right
     /// under that chat, indented by depth (cycle-safe). When no thread

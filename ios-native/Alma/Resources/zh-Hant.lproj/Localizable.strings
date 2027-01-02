@@ -825,6 +825,8 @@
 "Shrink to Fit" = "縮小以適應";
 "Backtick" = "反引號";
 "Sort Chats" = "對話排序";
+"Ongoing" = "正在進行";
+"Ongoing Chats on Top" = "正在進行的放最上面";
 "Sort Spaces" = "空間排序";
 "%lld panes" = "%lld 個窗格";
 "Tab" = "分頁";

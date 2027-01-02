@@ -79,6 +79,40 @@ final class ThreadGroupingTests: XCTestCase {
 
     /// X (@iamforu_): Projects and GTD sort by Pinned (favorites first)
     /// or Recent (newest first, favorites or not).
+    // What there is to watch stands over the projects (X: @Karmiator).
+    func testWhatIsOngoing() {
+        func chat(_ id: String, day: Int, works: Bool = false, lead: String? = nil, pin: Int? = nil) -> ChatThread {
+            var json: [String: JSONValue] = ["id": .string(id), "title": .string(id), "updatedAt": .string("2026-12-\(10 + day)T08:00:00.000Z"), "isGenerating": .bool(works)]
+            if let lead { json["metadata"] = .object(["leadParentId": .string(lead)]) }
+            if let pin { json["sidebarPinSlot"] = .number(Double(pin)) }
+            return ChatThread(.object(json))!
+        }
+        func ids(_ t: [ChatThread], waiting: Set<String> = [], unread: Set<String> = [], working: Set<String> = [], open: String? = nil) -> [String] {
+            ThreadGrouping.ongoing(t, working: working, waiting: waiting, unread: { unread.contains($0.id) }, open: open).map(\.id)
+        }
+        let all = [chat("idle", day: 9), chat("works", day: 8, works: true), chat("read me", day: 7), chat("asks", day: 6), chat("pinned", day: 5, works: true, pin: 1)]
+        XCTAssertEqual(ids(all, waiting: ["asks"], unread: ["read me"]), ["works", "read me", "asks"])
+        XCTAssertEqual(ids(all, working: ["idle"], open: "read me"), ["idle", "works", "read me"], "the open one stays while it is read")
+
+        let lead = chat("lead", day: 1, works: true)
+        let kids = [chat("k1", day: 2, works: true, lead: "lead"), chat("k2", day: 3, works: true, lead: "lead")]
+        XCTAssertEqual(ids([lead] + kids), ["lead"], "a Lead stands for the chats at work for it")
+        XCTAssertEqual(ids([lead] + kids, waiting: ["k2"]), ["lead", "k2"], "but not for one that asks for you")
+        XCTAssertEqual(ids([chat("lead", day: 1)] + kids), ["k1", "k2"])
+
+        let tree = ThreadGrouping.nested([lead] + kids + [chat("z", day: 1), chat("y", day: 1)])
+        XCTAssertEqual(Set(ThreadGrouping.without(["lead", "k2", "y"], in: tree).map(\.id)), ["lead", "k1", "k2", "z"], "a Lead's tree stays whole in its project")
+        XCTAssertEqual(ThreadGrouping.without([], in: tree), tree)
+
+        let order = OngoingOrder()
+        func arranged(_ t: [ChatThread], waiting: Set<String> = []) -> [String] { order.arrange(t, waiting: waiting).map(\.id) }
+        XCTAssertEqual(arranged([chat("a", day: 1), chat("b", day: 2)]), ["b", "a"])
+        XCTAssertEqual(arranged([chat("a", day: 9), chat("b", day: 2)]), ["b", "a"], "a reply coming in moves no row")
+        XCTAssertEqual(arranged([chat("a", day: 9), chat("b", day: 2), chat("c", day: 3), chat("d", day: 1)], waiting: ["d"]), ["d", "c", "b", "a"], "new ones on top, what asks first")
+        XCTAssertEqual(arranged([chat("a", day: 9), chat("c", day: 3)]), ["c", "a"])
+        XCTAssertTrue(order.holds("a")); XCTAssertFalse(order.holds("b"))
+    }
+
     func testPinnedAndRecentSorts() {
         let ws = Workspace(.object(["id": "p", "name": "Proj"]))!
         let threads = [

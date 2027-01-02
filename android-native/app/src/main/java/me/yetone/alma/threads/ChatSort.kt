@@ -1,6 +1,7 @@
 package me.yetone.alma.threads
 
 import me.yetone.alma.app.AppModel
+import me.yetone.alma.chat.ChatThread
 import me.yetone.alma.networking.ProjectThreadSort
 import me.yetone.alma.support.Defaults
 import me.yetone.alma.support.sharedStateOf
@@ -51,6 +52,15 @@ object ChatSortPrefs {
 
     val gtd: ChatSort get() = ChatSort.gtd(gtdRaw.value)
 
+    const val ONGOING_ON_TOP = "threads.ongoingOnTop"
+    private val ongoingRaw by lazy { sharedStateOf(Defaults.string(ONGOING_ON_TOP)) }
+
+    /** Whether the chats at work, and those with a reply to read, stand over
+     *  the projects too. This phone's own, on until it is turned off. */
+    var ongoingOnTop: Boolean
+        get() = ongoingRaw.value != "off"
+        set(on) { val v = if (on) "on" else "off"; ongoingRaw.value = v; Defaults.set(ONGOING_ON_TOP, v) }
+
     fun current(app: AppModel, layout: ThreadsLayout): ChatSort? = when (layout) {
         ThreadsLayout.Projects -> projects(app)
         ThreadsLayout.Gtd -> gtd
@@ -74,5 +84,21 @@ object ChatSortPrefs {
             }
             ThreadsLayout.Recents, ThreadsLayout.Smart -> {}
         }
+    }
+}
+
+/** The chats under Ongoing in the order they came: a new one goes on top, the
+ *  others keep their places while their replies come in. */
+internal class OngoingOrder {
+    var ids: List<String> = emptyList()
+        private set
+
+    fun arrange(now: List<ChatThread>, waiting: Set<String> = emptySet()): List<ChatThread> {
+        val byId = now.associateBy { it.id }
+        val had = ids.toHashSet()
+        val new: List<ChatThread> = now.filter { it.id !in had }
+            .sortedWith(compareByDescending<ChatThread> { it.id in waiting }.thenByDescending { it.updatedAt })
+        ids = new.map { t -> t.id } + ids.filter { id -> byId.containsKey(id) }
+        return ids.mapNotNull { byId[it] }
     }
 }

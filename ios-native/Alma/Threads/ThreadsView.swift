@@ -363,7 +363,12 @@ struct ThreadsView: View {
     @State private var today = Calendar.current.startOfDay(for: .now)
     @State private var linesMemo = LayoutMemos<LinesKey, ListLines>()
     @State private var openLinesMemo = ObservedMemo<LinesKey, ListLines>()
+    @State private var ongoingMemo = ObservedMemo<OngoingKey, [ThreadListLine]>()
+    @State private var ongoingChatsMemo = ObservedMemo<OngoingChatsKey, [ChatThread]>()
+    @State private var ongoingOrder = OngoingOrder()
+    @AppStorage(OngoingOnTop.key) private var ongoingOnTop = true
     @State private var sectionsVersion = Counter()
+    @State private var linesVersion = Counter()
     @State private var creatingBot = false
     /// The bot that asks for a job, on show.
     @State private var applicant: BotProposal?
@@ -635,6 +640,8 @@ struct ThreadsView: View {
         var pinned: [ChatThread] = []
         /// Each project card's chats, nested (no filter on it).
         var nestedGroups: [String: [ThreadGrouping.NestedThread]] = [:]
+        /// Whether the list stands by project: without any it reads by day.
+        var byProject: Bool { grouped.contains(where: \.isProject) || !scope.isEmpty }
         /// Recents' chats, nested.
         var nestedShown: [ThreadGrouping.NestedThread] = []
         var backgroundCount = 0
@@ -2312,6 +2319,7 @@ struct ThreadsView: View {
                 Divider()
             }
             ChatSortPicker(layout: layout)
+            if layout == .projects { OngoingOnTopToggle() }
         } label: {
             Image(systemName: scoped ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease")
                 .font(.system(size: 16, weight: .medium))
@@ -2336,19 +2344,81 @@ struct ThreadsView: View {
         let sections = listSections
         var key = LinesKey(version: sections.version, layout: layout, searching: searching, query: query.isEmpty, openId: nil,
                            collapsed: collapsed, revealed: revealed, leadFlips: leadFlips, projectFiltersRaw: projectFiltersRaw, later: later, today: today)
-        let plain = linesMemo[layout](key, hold: listHold) { workOutLines(sections, openId: nil) }
-        guard let open = path.first, !plain.chats.contains(open), sections.shown.contains(where: { $0.id == open }) else { return plain.lines }
+        let ongoing = ongoingChats(sections)
+        key.ongoing = Set(ongoing.map(\.id))
+        let plain = linesMemo[layout](key, hold: listHold) { workOutLines(sections, openId: nil, ongoing: key.ongoing) }
+        guard let open = path.first, !plain.chats.contains(open), !key.ongoing.contains(open), sections.shown.contains(where: { $0.id == open }) else {
+            return withOngoing(ongoing, plain, sections)
+        }
         key.openId = open
-        return openLinesMemo(key, hold: listHold) { workOutLines(sections, openId: open) }.lines
+        return withOngoing(ongoing, openLinesMemo(key, hold: listHold) { workOutLines(sections, openId: open, ongoing: key.ongoing) }, sections)
     }
+
+    struct OngoingChatsKey: Equatable {
+        /// `ListSections.version`.
+        var sections: Int
+        /// The open chat, when it stands among them: it stays until it is left.
+        var open: String?
+    }
+
+    /// The chats to watch that stand over the projects, none when the list
+    /// is not by project.
+    private func ongoingChats(_ sections: ListSections) -> [ChatThread] {
+        guard ongoingOnTop, layout == .projects, !searching, sections.byProject, !sections.shown.isEmpty else { return [] }
+        let open = path.first.flatMap { ongoingOrder.holds($0) ? $0 : nil }
+        return ongoingChatsMemo(OngoingChatsKey(sections: sections.version, open: open), hold: listHold) {
+            let waiting = Set(sections.needs.map(\.id))
+            let working = app.generatingIds.union(app.subagentWorkingIds).union(app.workingLeadIds)
+            let found = ThreadGrouping.ongoing(sections.grouped.flatMap(\.threads), working: working, waiting: waiting, unread: isUnread, open: open)
+            return ongoingOrder.arrange(found, waiting: waiting)
+        }
+    }
+
+    struct OngoingKey: Equatable {
+        /// `ListLines.version`: the list they are put into.
+        var lines: Int
+        var ids: [String]
+        var open: String?
+        var revealed: Bool
+    }
+
+    /// The project list with the chats to watch on top of it.
+    private func withOngoing(_ chats: [ChatThread], _ list: ListLines, _ sections: ListSections) -> [ThreadListLine] {
+        guard !chats.isEmpty else { return list.lines }
+        let ids = chats.map(\.id)
+        // Only one of theirs counts: opening any other chat works nothing out.
+        let open = path.first.flatMap { ids.contains($0) ? $0 : nil }
+        let key = OngoingKey(lines: list.version, ids: ids, open: open, revealed: revealed.contains(Self.ongoingKey))
+        return ongoingMemo(key, hold: listHold) {
+            let waiting = Set(sections.needs.map(\.id))
+            let (shown, hidden) = ThreadGrouping.folded(chats, revealed: key.revealed, openId: key.open, keep: waiting, limit: Self.ongoingLimit)
+            // Under the pinned ones, which keep their places.
+            let at = sections.pinned.isEmpty ? 0 : sections.pinned.count + 1
+            var out = Array(list.lines.prefix(at))
+            out.append(.label(.ongoing, first: at == 0))
+            out += shown.map { .chat(ChatLine(thread: $0, place: Self.ongoingKey, tail: .time, naming: true, unread: isUnread($0))) }
+            if let hidden { out.append(.more(Self.ongoingKey, hidden: hidden, revealed: key.revealed)) }
+            for (i, line) in list.lines.dropFirst(at).enumerated() {
+                // No longer the first heading of the list.
+                if i == 0, at == 0, case let .label(label, _) = line { out.append(.label(label, first: false)) } else { out.append(line) }
+            }
+            return out
+        }
+    }
+
+    private static let ongoingKey = "ongoing"
+    private static let ongoingLimit = 8
 
     struct ListLines {
         let lines: [ThreadListLine]
         /// The chats among them.
         let chats: Set<String>
+        /// Which working-out this is.
+        let version: Int
 
-        init(_ lines: [ThreadListLine]) {
+        init(_ lines: [ThreadListLine], version: Int) {
             self.lines = lines
+            self.version = version
             chats = Set(lines.lazy.compactMap { $0.chat?.thread.id })
         }
     }
@@ -2365,9 +2435,11 @@ struct ThreadsView: View {
         var projectFiltersRaw: String
         var later: [String: Date]
         var today: Date
+        /// Chats that stand over the projects, and so not in them.
+        var ongoing: Set<String> = []
     }
 
-    private func workOutLines(_ sections: ListSections, openId: String?) -> ListLines {
+    private func workOutLines(_ sections: ListSections, openId: String?, ongoing: Set<String>) -> ListLines {
         var out: [ThreadListLine] = []
         // Asking for you, or answered: these never go under a fold.
         let waiting = Set(sections.needs.map(\.id))
@@ -2408,7 +2480,7 @@ struct ThreadsView: View {
                 guard !folded else { continue }
                 appendChats(ThreadGrouping.nested(sec.threads), key: key, limit: ThreadGrouping.gtdLimit, waiting: waiting, openId: openId, to: &out)
             }
-        } else if sections.grouped.contains(where: \.isProject) || (layout == .projects && !sections.scope.isEmpty) {
+        } else if layout == .projects, sections.byProject {
             let filters = ProjectChatFilter.decode(projectFiltersRaw)
             let allFolded = sections.grouped.allSatisfy { collapsed.contains($0.id) }
             if !sections.pinned.isEmpty {
@@ -2426,7 +2498,7 @@ struct ThreadsView: View {
                                                    news: folded ? news(threads, waiting) : nil, allFolded: allFolded)), first: out.isEmpty))
                 guard !folded else { continue }
                 // The recent five, then the rest at a tap, as on the desktop.
-                let nested = filter.isEmpty ? sections.nestedGroups[g.id] ?? ThreadGrouping.nested(threads) : ThreadGrouping.nested(threads)
+                let nested = filter.isEmpty ? ThreadGrouping.without(ongoing, in: sections.nestedGroups[g.id] ?? ThreadGrouping.nested(threads)) : ThreadGrouping.nested(threads)
                 appendChats(nested, key: g.id, limit: ThreadGrouping.recentLimit, waiting: waiting, openId: openId, to: &out)
                 if threads.isEmpty && !filter.isEmpty { out.append(.filterEmpty(g.id)) }
             }
@@ -2452,7 +2524,8 @@ struct ThreadsView: View {
         if app.threadsLoaded, !searching, sections.archivedCount > 0 { foot.append(.archived(sections.archivedCount)) }
         if app.threadsLoaded, !searching { foot.append(.trash) }
         for (i, f) in foot.enumerated() { out.append(.foot(f, first: i == 0)) }
-        return ListLines(out)
+        linesVersion.bump()
+        return ListLines(out, version: linesVersion.value)
     }
 
     /// A group's chats: Leads folded, thread groups gathered, cut to the
@@ -2766,7 +2839,7 @@ struct ThreadsView: View {
     private func chatRow(_ c: ChatLine, _ look: LineLook, _ page: Kept<ThreadsView>) -> some View {
         let t = c.thread
         return pickOrLink(t.id, look.picking, page) {
-            ChatLineRow(thread: t, tail: c.tail, project: c.tail == .project ? app.workspace(for: t)?.displayName : nil,
+            ChatLineRow(thread: t, tail: c.tail, project: c.tail == .project || c.naming ? app.workspace(for: t)?.displayName : nil, naming: c.naming,
                         favorite: app.isFavorited(t), favoritePending: app.pendingFavorites[t.id] != nil,
                         unread: c.unread, working: app.isThreadWorking(t), waiting: app.waitingKind(for: t.id)) {
                 if c.kids > 0 && look.picking == nil {

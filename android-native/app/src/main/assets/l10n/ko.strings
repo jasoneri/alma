@@ -825,6 +825,8 @@
 "Shrink to Fit" = "화면에 맞게 축소";
 "Backtick" = "백틱";
 "Sort Chats" = "채팅 정렬";
+"Ongoing" = "진행 중";
+"Ongoing Chats on Top" = "진행 중인 채팅을 맨 위에";
 "Sort Spaces" = "스페이스 정렬";
 "%lld panes" = "Pane %lld개";
 "Tab" = "Tab";

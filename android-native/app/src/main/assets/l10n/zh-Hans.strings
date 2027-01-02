@@ -818,6 +818,8 @@
 "Shrink to Fit" = "缩小以适应";
 "Backtick" = "反引号";
 "Sort Chats" = "对话排序";
+"Ongoing" = "正在进行";
+"Ongoing Chats on Top" = "正在进行的放最上面";
 "Sort Spaces" = "空间排序";
 "%lld panes" = "%lld 个窗格";
 "Tab" = "标签页";

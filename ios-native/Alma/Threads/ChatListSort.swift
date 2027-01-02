@@ -87,3 +87,36 @@ struct ChatSortPicker: View {
         }
     }
 }
+
+/// Whether the chats at work, and those with a reply to read, stand over the
+/// projects too. This phone's own, on until it is turned off.
+enum OngoingOnTop {
+    static let key = "threads.ongoingOnTop"
+}
+
+struct OngoingOnTopToggle: View {
+    @AppStorage(OngoingOnTop.key) private var on = true
+
+    var body: some View {
+        Toggle(isOn: $on) { Label("Ongoing Chats on Top", systemImage: "arrow.up.to.line") }
+    }
+}
+
+/// The chats under Ongoing in the order they came: a new one goes on top,
+/// the others keep their places while their replies come in.
+final class OngoingOrder {
+    private(set) var ids: [String] = []
+
+    func holds(_ id: String) -> Bool { ids.contains(id) }
+
+    func arrange(_ now: [ChatThread], waiting: Set<String> = []) -> [ChatThread] {
+        let byId = Dictionary(now.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let had = Set(ids)
+        let new = now.filter { !had.contains($0.id) }.sorted { a, b in
+            let x = waiting.contains(a.id), y = waiting.contains(b.id)
+            return x == y ? a.updatedAt > b.updatedAt : x
+        }
+        ids = new.map(\.id) + ids.filter { byId[$0] != nil }
+        return ids.compactMap { byId[$0] }
+    }
+}

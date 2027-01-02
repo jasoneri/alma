@@ -21,9 +21,9 @@ class ChatLinesTest {
 
     private fun chat(
         id: String, at: Instant = at(26), project: String? = null, lead: String? = null, status: String? = null,
-        pin: Int? = null, run: Boolean = false, group: String? = null,
+        pin: Int? = null, run: Boolean = false, group: String? = null, works: Boolean = false,
     ) = ChatThread.from(JsonValue.of(
-        "id" to id, "title" to "Chat $id", "workspaceId" to project, "sidebarPinSlot" to pin,
+        "id" to id, "title" to "Chat $id", "workspaceId" to project, "sidebarPinSlot" to pin, "isGenerating" to works,
         "createdAt" to at.toString(), "updatedAt" to at.toString(),
         "metadata" to JsonValue.of("gtdStatus" to status, "leadParentId" to lead, "personalRun" to (if (run) JsonValue.of("id" to "r") else null),
             "threadGroup" to (if (group != null) JsonValue.of("id" to group, "name" to group) else null)),
@@ -42,7 +42,8 @@ class ChatLinesTest {
 
     private fun look(
         collapsed: Set<String> = emptySet(), revealed: Set<String> = emptySet(), filters: Map<String, Int> = emptyMap(), openId: String? = null, online: Boolean = true,
-    ) = ChatLines.Look(collapsed, revealed, filters, openId, online, today, zone)
+        ongoing: OngoingOrder? = null,
+    ) = ChatLines.Look(collapsed, revealed, filters, openId, online, today, zone, ongoing)
 
     private fun lines(s: ListShape, l: ChatLines.Look = look(), folded: (ThreadGrouping.NestedThread) -> Boolean = { false }) = ChatLines.of(s, l, folded)
 
@@ -53,6 +54,7 @@ class ChatLinesTest {
             is ChatLine.Threads -> "<${it.group.name} ${it.count}${if (it.collapsed) " folded" else ""}>"
             is ChatLine.Day -> "[${it.date.dayOfMonth}]"
             is ChatLine.Pinned -> "[pinned]"
+            is ChatLine.Ongoing -> "[ongoing]"
             is ChatLine.Group -> "[${it.id}]"
             is ChatLine.SmartBanner -> "!${it.kind}"
             is ChatLine.More -> if (it.revealed) "less" else "+${it.hidden}"
@@ -131,6 +133,68 @@ class ChatLinesTest {
         val l = lines(shape(listOf(chat("a", project = "w1"), chat("p", project = "w1", pin = 1)), ThreadsLayout.Projects))
         assertEquals(listOf("[pinned]", "p"), chats(l).take(2))
         assertEquals("one label first, and every line a key of its own", l.size, l.map { it.key }.toSet().size)
+    }
+
+    // What there is to watch stands over the projects, and in them too (X: @Karmiator).
+    @Test fun whatIsOngoingStandsOverTheProjects() {
+        val all = listOf(
+            chat("idle", at(26, 9), "w1"), chat("works", at(25), "w1", works = true), chat("read me", at(24), "w2"), chat("asks", at(23), "w3"),
+            chat("p", at(26), "w1", pin = 1, works = true), chat("loose", at(22), works = true),
+        )
+        fun ids(s: ListShape, l: ChatLines.Look) = chats(lines(s, l)).let { it.take(it.indexOf("[w1]")) }
+        val order = OngoingOrder()
+        val s = shape(all, ThreadsLayout.Projects, waiting = setOf("asks"), unseen = setOf("read me"))
+        assertEquals("what waits for you first, pinned ones stay where they are",
+            listOf("[pinned]", "p", "[ongoing]", "asks", "works", "read me", "loose"), ids(s, look(ongoing = order)))
+        val l = lines(s, look(ongoing = order))
+        assertEquals("every line a key of its own", l.size, l.map { it.key }.toSet().size)
+        assertEquals("one first label", 1, l.count { it is ChatLine.Label && it.first })
+        val rows = l.filterIsInstance<ChatLine.Chat>()
+        assertEquals("with its project's name", listOf("P3", "P1", "P2", null), rows.filter { it.naming }.map { it.project })
+        assertEquals("not in its project a second time", 1, rows.count { it.thread.id == "works" })
+        assertEquals("its project stays, with the rest", listOf("[w1]", "idle", "p", "[w2]", "[w3]"), chats(l).let { c -> c.drop(c.indexOf("[w1]")).take(5) })
+        assertEquals("turned off", listOf("[pinned]", "p"), ids(s, look()))
+        assertEquals("a search has none", false, "[ongoing]" in chats(lines(shape(all, ThreadsLayout.Projects, query = "chat"), look(ongoing = order))))
+        assertEquals("days have none", false, "[ongoing]" in chats(lines(shape(all), look(ongoing = order))))
+    }
+
+    @Test fun ongoingChatsKeepTheirPlaces() {
+        val order = OngoingOrder()
+        fun ids(vararg t: ChatThread, unseen: Set<String> = emptySet(), open: String? = null) =
+            chats(lines(shape(t.toList() + chat("z", at(1), "w3"), ThreadsLayout.Projects, unseen = unseen), look(openId = open, ongoing = order)))
+                .let { if (it.first() == "[ongoing]") it.drop(1).takeWhile { w -> !w.startsWith("[") } else emptyList() }
+        assertEquals(listOf("b", "a"), ids(chat("a", at(10), "w1", works = true), chat("b", at(11), "w2", works = true)))
+        assertEquals("a's reply comes in: no row moves", listOf("b", "a"), ids(chat("a", at(20), "w1", works = true), chat("b", at(11), "w2", works = true)))
+        assertEquals("a new one goes on top, a finished one not read yet stays", listOf("c", "b", "a"),
+            ids(chat("a", at(20), "w1"), chat("b", at(11), "w2", works = true), chat("c", at(12), "w2", works = true), unseen = setOf("a")))
+        assertEquals("read, and still open", listOf("c", "b", "a"),
+            ids(chat("a", at(20), "w1"), chat("b", at(11), "w2", works = true), chat("c", at(12), "w2", works = true), open = "a"))
+        assertEquals("left: back in its project", listOf("c", "b"),
+            ids(chat("a", at(20), "w1"), chat("b", at(11), "w2", works = true), chat("c", at(12), "w2", works = true)))
+        assertEquals("opening a chat that has nothing to watch does not bring it up", listOf("c", "b"),
+            ids(chat("a", at(20), "w1"), chat("b", at(11), "w2", works = true), chat("c", at(12), "w2", works = true), open = "a"))
+        assertEquals("nothing left, no heading", emptyList<String>(), ids(chat("a", at(20), "w1"), chat("b", at(11), "w2"), chat("c", at(12), "w2")))
+    }
+
+    @Test fun aLeadsWorkersAreLeftToTheLead() {
+        val lead = chat("lead", at(10), "w1", works = true)
+        val kids = listOf(chat("k1", at(11), "w1", lead = "lead", works = true), chat("k2", at(12), "w1", lead = "lead", works = true))
+        fun ids(t: List<ChatThread>, waiting: Set<String> = emptySet()) =
+            ThreadGrouping.ongoing(t, emptySet(), waiting, emptySet(), null).map { it.id }
+        assertEquals(listOf("lead"), ids(listOf(lead) + kids))
+        assertEquals("one that asks for you shows", listOf("lead", "k2"), ids(listOf(lead) + kids, setOf("k2")))
+        val l = chats(lines(shape(listOf(lead) + kids + chat("z", at(1), "w1"), ThreadsLayout.Projects), look(ongoing = OngoingOrder())))
+        assertEquals("its tree stays whole in the project", listOf("[ongoing]", "lead", "[w1]", "lead"), l.take(4))
+        assertEquals("the Lead itself is not at work", listOf("k1", "k2"), ids(listOf(chat("lead", at(10), "w1")) + kids))
+    }
+
+    @Test fun aLongOngoingListFolds() {
+        val all = (1..12).map { chat("c%02d".format(it), at(it), "w1", works = true) }
+        val order = OngoingOrder()
+        val s = shape(all, ThreadsLayout.Projects, waiting = setOf("c01"))
+        val cut = chats(lines(s, look(ongoing = order)))
+        assertEquals("the one that asks is first, eight in all", listOf("[ongoing]", "c01", "c12", "c11", "c10", "c09", "c08", "c07", "c06", "+4", "[w1]"), cut.take(11))
+        assertEquals("less", chats(lines(s, look(revealed = setOf(ChatLines.ONGOING), ongoing = order)))[13])
     }
 
     @Test fun gtdFoldsByStatus() {

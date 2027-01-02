@@ -133,6 +133,9 @@ private fun ChatLineText(line: ChatLine.Chat, waiting: ThreadWaitingKind?, clock
             T(t.displayTitle, if (waiting != null || line.unread) rowTitle.semibold else rowTitle, Theme.Text.primary, maxLines = 1, verbatim = true)
         }
         fold()
+        if (line.naming && line.project != null) {
+            T(line.project, rowEnd, Theme.Text.tertiary, Modifier.widthIn(max = 110.dp), maxLines = 1, verbatim = true)
+        }
         when {
             waiting != null -> T(if (waiting == ThreadWaitingKind.Approval) "Your approval" else "Your answer", rowEnd.medium, Theme.Status.waiting, maxLines = 1)
             app.isThreadWorking(t) -> {
@@ -244,6 +247,7 @@ private fun LabelLine(line: ChatLine.Label, clock: ListClock, l: LineActions) {
     when (line) {
         is ChatLine.Day -> PlainLabel(ChatDays.title(line.date, clock.today, clock.locale), line.first)
         is ChatLine.Pinned -> PlainLabel("Pinned", line.first)
+        is ChatLine.Ongoing -> PlainLabel("Ongoing", line.first)
         is ChatLine.Group -> {
             var menu by remember { mutableStateOf(false) }
             val anchor = rememberContextMenuAnchor()

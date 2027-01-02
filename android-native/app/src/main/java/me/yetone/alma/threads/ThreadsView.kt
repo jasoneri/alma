@@ -651,8 +651,10 @@ fun ThreadsView(app: AppModel) {
     val openIdNow = if (wide) path.ids.firstOrNull() else null
     val clock = rememberListClock()
     val online = app.status.isOnline
-    val lines = remember(shape, collapsed, revealed, projectFilters, leadFold.flips, app.foldLeadThreads, openIdNow, online, clock.today, clock.zone) {
-        ChatLines.of(shape, ChatLines.Look(collapsed, revealed, projectFilters, openIdNow, online, clock.today, clock.zone)) { leadFold.folded(it.thread.id) }
+    val ongoingOrder = remember(pairingId) { OngoingOrder() }
+    val ongoing = ongoingOrder.takeIf { ChatSortPrefs.ongoingOnTop }
+    val lines = remember(shape, collapsed, revealed, projectFilters, leadFold.flips, app.foldLeadThreads, openIdNow, online, clock.today, clock.zone, ongoing) {
+        ChatLines.of(shape, ChatLines.Look(collapsed, revealed, projectFilters, openIdNow, online, clock.today, clock.zone, ongoing)) { leadFold.folded(it.thread.id) }
     }
 
     fun setProjectFilter(id: String, f: Int) {
@@ -862,6 +864,12 @@ fun ThreadsView(app: AppModel) {
         }
     }
 
+    /** The chats at work over the projects too, or only in them. */
+    fun ongoingItem(): List<MenuItem> = if (layout != ThreadsLayout.Projects) emptyList() else {
+        val on = ChatSortPrefs.ongoingOnTop
+        listOf(MenuItem.Divider, MenuItem("Ongoing Chats on Top", "arrow.up.to.line", checked = on) { Haptics.selection(); ChatSortPrefs.ongoingOnTop = !on })
+    }
+
     @Composable
     fun ArrangeMenu() {
         val known = projects.map { it.id }.toSet() + ThreadGrouping.UNCATEGORIZED
@@ -892,7 +900,7 @@ fun ThreadsView(app: AppModel) {
                 }, MenuItem.Divider) +
                     projects.map { ws -> MenuItem(ws.displayName, checked = ws.id in projectScope, keepOpen = true) { toggle(ws.id) } } +
                     MenuItem("No project", checked = ThreadGrouping.UNCATEGORIZED in projectScope, keepOpen = true) { toggle(ThreadGrouping.UNCATEGORIZED) }
-            IosMenu(scopeMenu, { scopeMenu = false }, which + (if (which.isEmpty() || sorts.isEmpty()) emptyList() else listOf(MenuItem.Divider)) + sorts,
+            IosMenu(scopeMenu, { scopeMenu = false }, which + (if (which.isEmpty() || sorts.isEmpty()) emptyList() else listOf(MenuItem.Divider)) + sorts + ongoingItem(),
                 offset = DpOffset(0.dp, 34.dp), alignment = Alignment.TopEnd)
         }
     }
