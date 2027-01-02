@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/yetone/alma/desktop-native/internal/herdr"
 )
 
 // ux1TypingGuard: a key only answers a question once the composer has been
@@ -59,8 +60,13 @@ func (a *App) ux1QuestionKey(threadID string, key ui.Key, mods ui.Modifiers, tex
 // move along the choices (in place of the composer's history) and Enter
 // then picks the one they moved to. Not in the first moments of the
 // question, so keys typed for the composer as it appeared stay there.
+// ⇧← opens the question Codex folds under its input box, as it does in the
+// terminal and as the card says: no one types it by accident, so at once.
 func (a *App) ux1HerdrPromptKey(ps *hdcPaneSt, key ui.Key, mods ui.Modifiers, text string) bool {
 	pr := &ps.prompt
+	if mods == ui.Shift && key == ui.KeyLeft {
+		return strings.TrimSpace(text) == "" && a.hdcCodexOpen(ps)
+	}
 	if ps.barShown != "prompt" || pr.prompt == nil || pr.ghost || pr.editing != "" || mods != 0 ||
 		strings.TrimSpace(text) != "" || ux1Now().Sub(pr.shownAt) < ux1TypingGuard {
 		return false
@@ -90,6 +96,16 @@ func (a *App) ux1HerdrPromptKey(ps *hdcPaneSt, key ui.Key, mods ui.Modifiers, te
 		}
 	}
 	return false
+}
+
+// hdcCodexOpen opens the question folded under Codex's input box.
+func (a *App) hdcCodexOpen(ps *hdcPaneSt) bool {
+	pr := &ps.prompt
+	if ps.barShown != "prompt" || pr.ghost || !herdr.IsCodexQueued(pr.prompt) {
+		return false
+	}
+	a.hdcPromptChoose(ps, 0, pr.prompt, func() { ps.focusComposer = true })
+	return true
 }
 
 // ux1QuestionDigit: text, just typed into an empty composer, is one digit

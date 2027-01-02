@@ -32,6 +32,13 @@ var (
 	codexPanelRowRe  = lazyre.New(`^(›` + jsS + `+)?([0-9]+)\.` + jsS + `+(` + jsDot + `*)$`)
 )
 
+// CodexQuestionWaits is whether a screen shows a question Codex asked while it
+// works on, opened or folded under its input box.
+func CodexQuestionWaits(screen string) bool {
+	row, _ := CodexQueuedRow(BlankHcNotes(crlf.Split(screen, -1)))
+	return row >= 0
+}
+
 // CodexQueuedRow returns the line index of the "⇧← to answer" hint and the
 // queued question count when Codex's collapsed async question indicator is
 // visible near the bottom of the screen; the opened questions' keys row and

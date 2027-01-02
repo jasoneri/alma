@@ -260,6 +260,65 @@ func hdcTick(c *ui.Context, since time.Time) {
 // before re-arming so a dropped or ignored Esc never traps the user.
 const hdcStopPatience = 6 * time.Second
 
+// hdcStopping is whether Stop was just pressed and the turn hasn't ended
+// yet.
+func hdcStopping(c *ui.Context, ps *hdcPaneSt) bool {
+	if ps.stoppingAt.IsZero() {
+		return false
+	}
+	rem := hdcStopPatience - time.Since(ps.stoppingAt)
+	if rem <= 0 {
+		ps.stoppingAt = time.Time{}
+		return false
+	}
+	c.After(rem)
+	return true
+}
+
+// hdcStopButton is Stop, in the working bar and on a question Codex asked
+// while it works on.
+func (a *App) hdcStopButton(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, stopping bool) {
+	stop := i18n.T("common.stop", "Stop")
+	if stopping {
+		stop = i18n.T("chat.stopping", "Stopping…")
+	}
+	b := hdcBarGhostBtn(c, p, "stop", stop).Disabled(stopping)
+	b.Children(func() {
+		if stopping {
+			hdcSpin(c, 9.75, p.MutedForeground)
+			ui.Text(c, stop).FontSize(12).FontWeight(500).LineHeight(1.4).TextColor(p.MutedForeground)
+		} else {
+			ui.Box(c).Size(6.5, 6.5).Radius(1.2).Background(p.Foreground)
+			ui.Text(c, stop).FontSize(12).FontWeight(500).LineHeight(1.4).TextColor(p.Foreground) // m2: leading 1.4 (the reference's 16.8)
+		}
+	})
+	if !b.Clicked() || stopping {
+		return
+	}
+	sel := ps.sel
+	ps.stoppingAt = time.Now()
+	a.uxCommitHaptic()
+	c.After(hdcStopPatience)
+	// A run the user stopped comes back read, not as news.
+	if a.hds.reg != nil {
+		a.hds.reg.Activity(sel.HostID).Stopped(sel.Pane.ID)
+	}
+	stopSquad := a.lgStopWithLead(sel)
+	go func() {
+		ctx, cancel := context.WithTimeout(a.ctxOrBg(), 10*time.Second)
+		defer cancel()
+		err := sel.Backend.StopTurn(ctx, sel.Pane.ID)
+		stopSquad(err == nil)
+		if err != nil {
+			a.update(func() {
+				ps.stoppingAt = time.Time{}
+				headline, _ := uxSplitError(err.Error())
+				a.showToast(i18n.T("herdr.stop.failed", "Couldn't stop it: {{error}}", "error", headline))
+			})
+		}
+	}()
+}
+
 func (a *App) hdcWorkingBar(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, activity string, turnStart time.Time, subagents int) {
 	appeared := ps.barSince
 	if appeared.IsZero() {
@@ -270,15 +329,7 @@ func (a *App) hdcWorkingBar(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, acti
 	if !turnStart.IsZero() && turnStart.Before(appeared.Add(time.Minute)) && appeared.Sub(turnStart) < 6*time.Hour {
 		start = turnStart
 	}
-	stopping := !ps.stoppingAt.IsZero()
-	if stopping {
-		if rem := hdcStopPatience - time.Since(ps.stoppingAt); rem <= 0 {
-			ps.stoppingAt = time.Time{}
-			stopping = false
-		} else {
-			c.After(rem)
-		}
-	}
+	stopping := hdcStopping(c, ps)
 	label := activity
 	if stopping {
 		label = i18n.T("chat.stopping", "Stopping…")
@@ -296,44 +347,7 @@ func (a *App) hdcWorkingBar(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, acti
 			hdcSubagentPill(c, p, ps, pl.V, false, pl.Leaving)
 		}
 		mgClock(c, "sw", start, hdcStopwatch, hdcStopwatchNext, 12, 1.4, p.MutedForeground) // mg_roll.go: the clock rolls, ticking as it paints
-		stop := i18n.T("common.stop", "Stop")
-		if stopping {
-			stop = i18n.T("chat.stopping", "Stopping…")
-		}
-		b := hdcBarGhostBtn(c, p, "stop", stop).Disabled(stopping)
-		b.Children(func() {
-			if stopping {
-				hdcSpin(c, 9.75, p.MutedForeground)
-				ui.Text(c, stop).FontSize(12).FontWeight(500).LineHeight(1.4).TextColor(p.MutedForeground)
-			} else {
-				ui.Box(c).Size(6.5, 6.5).Radius(1.2).Background(p.Foreground)
-				ui.Text(c, stop).FontSize(12).FontWeight(500).LineHeight(1.4).TextColor(p.Foreground) // m2: leading 1.4 (the reference's 16.8)
-			}
-		})
-		if b.Clicked() && !stopping {
-			sel := ps.sel
-			ps.stoppingAt = time.Now()
-			a.uxCommitHaptic()
-			c.After(hdcStopPatience)
-			// A run the user stopped comes back read, not as news.
-			if a.hds.reg != nil {
-				a.hds.reg.Activity(sel.HostID).Stopped(sel.Pane.ID)
-			}
-			stopSquad := a.lgStopWithLead(sel)
-			go func() {
-				ctx, cancel := context.WithTimeout(a.ctxOrBg(), 10*time.Second)
-				defer cancel()
-				err := sel.Backend.StopTurn(ctx, sel.Pane.ID)
-				stopSquad(err == nil)
-				if err != nil {
-					a.update(func() {
-						ps.stoppingAt = time.Time{}
-						headline, _ := uxSplitError(err.Error())
-						a.showToast(i18n.T("herdr.stop.failed", "Couldn't stop it: {{error}}", "error", headline))
-					})
-				}
-			}()
-		}
+		a.hdcStopButton(c, p, ps, stopping)
 	})
 }
 
@@ -1039,6 +1053,9 @@ func (a *App) hdcPromptBanner(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, on
 				a.hdcPromptKey(ps, k)
 			}
 		}
+		if herdr.IsCodexQueued(prompt) && banner.Shortcut(ui.Shift, ui.KeyLeft) {
+			a.hdcCodexOpen(ps)
+		}
 	}
 	banner.Children(func() {
 		ui.Row(c.Key("head")).FillWidth().AlignItems(ui.Center).Gap(6.5).Padding(0, 4.875, 0, 9.75).Children(func() {
@@ -1054,6 +1071,9 @@ func (a *App) hdcPromptBanner(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, on
 				}
 				ui.Text(c.Key("text"), q).FontSize(13.5).LineHeight(1.4).TextColor(p.Foreground).FillWidth().TextAlign(ui.Start)
 			})
+			if herdr.IsCodexQueued(prompt) && ps.worksOn && !pr.ghost {
+				a.hdcStopButton(c, p, ps, hdcStopping(c, ps))
+			}
 			if prompt != nil && prompt.Cancel {
 				if (ghostIcon{w: 19.5, radius: radiusMd, icon: 11.375, fg: p.MutedForeground.Alpha(.7), hoverFg: p.Foreground}).
 					build(c.Key("cancel"), p, hdciX, i18n.T("herdr.prompt.cancel", "Cancel (Esc)")).Clicked() {

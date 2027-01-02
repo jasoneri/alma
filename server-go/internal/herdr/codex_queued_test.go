@@ -163,6 +163,51 @@ func TestCodexTurnAndQueuedScreen(t *testing.T) {
 	if st2 == nil || st2.Val("state") != "done" {
 		t.Fatalf("after dismiss: status = %v, want done", st2)
 	}
+
+	// Codex works on for long after it asked: what it writes pushes the
+	// question, then the turn's start, out of the tail that is read. The
+	// question stays up for as long as the screen shows it, and goes once
+	// it doesn't.
+	working := "{\"type\":\"response_item\",\"payload\":{\"type\":\"function_call_output\",\"call_id\":\"c\",\"output\":\"" + strings.Repeat("x", 1000) + "\"}}\n"
+	started := mk("event_msg", map[string]any{"type": "task_started"}) + "\n"
+	write := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(rollout, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	look := func() *jsonx.Object {
+		now += 3_000
+		var st *jsonx.Object
+		for range 2 {
+			term := mkTerm()
+			st = objOf(term.Val("status"))
+			st.Set("state", "working")
+			cs.InferStatus([]*jsonx.Object{term})
+			flushScreens()
+			st = objOf(term.Val("status"))
+		}
+		return st
+	}
+	curScreen = screen
+	write(strings.Join(asyncWorking, "\n") + "\n")
+	if st := look(); st.Val("state") != "blocked" || st.Val("kind") != "ask" {
+		t.Fatalf("asked while it works: status = %v, want blocked/ask", st)
+	}
+	for name, body := range map[string]string{
+		"the question is out of the tail":         strings.Join(asyncWorking, "\n") + "\n" + strings.Repeat(working, 300) + started + working,
+		"the turn's start is out of the tail too": strings.Join(asyncWorking, "\n") + "\n" + strings.Repeat(working, 600),
+	} {
+		write(body)
+		if st := look(); st.Val("state") != "blocked" || st.Val("kind") != "ask" {
+			t.Fatalf("%s: status = %v, want blocked/ask", name, st)
+		}
+	}
+	curScreen = "• Working (3m 02s • esc to interrupt)\n\n› \n  ? for shortcuts\n"
+	look()
+	if st := look(); st.Val("state") != "working" {
+		t.Fatalf("answered in the terminal: status = %v, want working", st)
+	}
 }
 
 // The question Codex opens in the input box's place, read as the desktop

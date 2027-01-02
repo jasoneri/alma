@@ -246,6 +246,11 @@ type hdcPaneSt struct {
 	// screenAsk: a question on the pane's screen the agent doesn't report
 	// itself blocked on (hdc_screenask.go).
 	screenAsk bool
+	// codexWaits: that question is one Codex asked while it works on
+	// (herdr.CodexQuestionWaits).
+	codexWaits bool
+	// worksOn: the agent is at work, as the chat or its status line says.
+	worksOn bool
 	// boxShows: an agy said blocked shows its input box, so nothing waits
 	// on the person (hdc_screenask.go).
 	boxShows bool

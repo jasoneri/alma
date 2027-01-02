@@ -51,7 +51,7 @@ import {
 } from './pi-session';
 import { codexGoalStatus } from './keep-going';
 import { piExtLabel, pruneDeadPiSessions, readPiPidSession, type PiPidSession } from './pi-live';
-import { TURN_READERS, agyDialogAsks, goalPromptOpen, hermesScreen, limitMenuOpen, pickerOpen, tailLines, waitsOnPerson, type HermesState, type Turn } from './core-status';
+import { TURN_READERS, agyDialogAsks, codexQuestionWaits, goalPromptOpen, hermesScreen, limitMenuOpen, pickerOpen, tailLines, waitsOnPerson, type HermesState, type Turn } from './core-status';
 import {
     SUBMIT_SETTLE_MS,
     TYPED_SLASH_GAP_MS,
@@ -560,6 +560,12 @@ export class HerdrCoreSource {
     private shellScreens = new Map<string, { text: string; since: number }>();
     /** Since when an agent with no transcript yet has shown a question (a trust screen). */
     private screenAskedAt = new Map<string, number>();
+    /**
+     * The terminals whose screen, as last read, shows a question Codex asked
+     * while it works on. Only the screen takes it back: the call in the
+     * session file is soon further back than what is read of it.
+     */
+    private codexAsked = new Set<string>();
     /** Each terminal's last title: on Windows a new one is a program starting or ending in the shell. */
     private titles = new Map<string, string>();
     private readonly startedAt = Date.now();
@@ -2075,9 +2081,16 @@ export class HerdrCoreSource {
                 entry = { file, ...st, written, turn: read(tailLines(file)), state: entry?.file === file ? entry.state : null, since: entry?.since ?? 0 };
                 this.turns.set(t.address, entry);
             }
-            if (!entry.turn) continue;
+            // Codex works on after it has asked, and what it writes pushes the
+            // question, then the turn's start, out of the tail that is read.
+            // Its screen still shows it (X: @Puremilk_chun).
+            const turn: Turn | null =
+                agent === 'codex' && this.codexAsked.has(t.address)
+                    ? { ...(entry.turn ?? { state: 'working', toolPending: false }), asyncAsks: true }
+                    : entry.turn;
+            if (!turn) continue;
             if (reported) {
-                if (entry.turn.asks) {
+                if (turn.asks) {
                     if (entry.state !== 'blocked') {
                         entry.state = 'blocked';
                         entry.since = now;
@@ -2086,7 +2099,7 @@ export class HerdrCoreSource {
                     t.status_ms = entry.since;
                     continue;
                 }
-                if (entry.turn.asyncAsks) {
+                if (turn.asyncAsks) {
                     this.readScreen(t.address);
                     if (this.asking.get(t.address)) {
                         if (entry.state !== 'blocked') {
@@ -2101,25 +2114,25 @@ export class HerdrCoreSource {
                 entry.state = null;
                 continue;
             }
-            let state: string = entry.turn.state;
+            let state: string = turn.state;
             // Claude says in its session file when it is idle. Said after the
             // line the transcript is read as working from, the turn is over
             // however it ended there.
-            if (state === 'working' && !entry.turn.asks && agent === 'claude' && session) {
+            if (state === 'working' && !turn.asks && agent === 'claude' && session) {
                 const idleAt = this.claudeIdleAt(t, session.value);
-                if (idleAt !== null && entry.turn.at !== undefined && idleAt >= entry.turn.at) state = 'done';
+                if (idleAt !== null && turn.at !== undefined && idleAt >= turn.at) state = 'done';
             }
             if (state === 'done' && entry.written < this.startedAt) state = 'idle';
             // A tool that hasn't answered for a moment may be waiting to be allowed.
-            let asks = !!entry.turn.asks;
-            if (entry.turn.asks) state = 'blocked';
-            else if (entry.turn.asyncAsks) {
+            let asks = !!turn.asks;
+            if (turn.asks) state = 'blocked';
+            else if (turn.asyncAsks) {
                 this.readScreen(t.address);
                 if (this.asking.get(t.address)) {
                     state = 'blocked';
                     asks = true;
                 }
-            } else if (state === 'working' && entry.turn.toolPending && now - entry.written > 1_500) {
+            } else if (state === 'working' && turn.toolPending && now - entry.written > 1_500) {
                 this.readScreen(t.address);
                 if (this.asking.get(t.address)) state = 'blocked';
             } else this.asking.delete(t.address);
@@ -2132,6 +2145,7 @@ export class HerdrCoreSource {
         }
         for (const a of this.turns.keys()) if (!kept.has(a)) this.turns.delete(a);
         for (const a of this.asking.keys()) if (!kept.has(a)) this.asking.delete(a);
+        for (const a of this.codexAsked) if (!kept.has(a)) this.codexAsked.delete(a);
         for (const a of this.screenReadAt.keys()) if (!kept.has(a)) this.screenReadAt.delete(a);
         for (const a of this.hermes.keys()) if (!kept.has(a)) this.hermes.delete(a);
         for (const a of this.screenAskedAt.keys()) if (!kept.has(a)) this.screenAskedAt.delete(a);
@@ -2232,7 +2246,11 @@ export class HerdrCoreSource {
     }
 
     private readScreen(address: string, asks: (screen: string) => boolean = waitsOnPerson): void {
-        this.screenThen(address, text => this.asking.set(address, asks(text)));
+        this.screenThen(address, text => {
+            this.asking.set(address, asks(text));
+            if (codexQuestionWaits(text)) this.codexAsked.add(address);
+            else this.codexAsked.delete(address);
+        });
     }
 
     /** Reads a terminal's screen in the background, at most every 2 s. */

@@ -70,7 +70,7 @@ func (a *App) hdcScreenAskEffect(sel *hdcSel, ps *hdcPaneSt) {
 	// waits on (yetone/alma-releases#963, an agent started with hc run
 	// claude), and its last word, the person's message, read as at work.
 	if pane.Agent == "" {
-		ps.screenAsk = false
+		ps.screenAsk, ps.codexWaits = false, false
 		ps.effect("screen-ask", dep, func(context.Context) {})
 		return
 	}
@@ -78,19 +78,20 @@ func (a *App) hdcScreenAskEffect(sel *hdcSel, ps *hdcPaneSt) {
 		sub := tap.join(hdcScreenAskPoll)
 		defer sub.leave()
 		for ctx.Err() == nil {
-			ask := false
+			ask, waits := false, false
 			read, ok := sub.next(ctx)
 			if !ok {
 				return
 			}
 			if screen, err := read.screen, read.err; err == nil {
 				ask = hdcScreenAsks(kind, screen)
+				waits = ask && kind == "codex" && herdr.CodexQuestionWaits(screen)
 			} else if ctx.Err() != nil {
 				return
 			}
 			a.updateIf(func() bool { // a redraw only when the answer changed
-				if ctx.Err() == nil && ps.screenAsk != ask {
-					ps.screenAsk = ask
+				if ctx.Err() == nil && (ps.screenAsk != ask || ps.codexWaits != waits) {
+					ps.screenAsk, ps.codexWaits = ask, waits
 					return true
 				}
 				return false
@@ -102,6 +103,33 @@ func (a *App) hdcScreenAskEffect(sel *hdcSel, ps *hdcPaneSt) {
 // hdcScreenAskPoll is how often the question watch reads the screen (at
 // least: the status line's reads, when more often, come too).
 var hdcScreenAskPoll = 1500 * time.Millisecond
+
+// hdcAsks is whether the question takes the bar over the composer. busy is
+// the chat's word that the agent is at work (herdr.ChatBusy).
+func hdcAsks(pane herdr.ChatPane, ps *hdcPaneSt, busy bool) bool {
+	blocked := pane.AgentStatus == "blocked" && pane.BlockedKind != "usage_limit" && pane.BlockedKind != "disconnected"
+	switch {
+	// Codex asks and works on: its question stays up for as long as its
+	// screen shows it, whatever the pane's status and the chat say. The card
+	// went away while the terminal still asked (X: @Puremilk_chun).
+	case ps.codexWaits:
+		return true
+	// herdr refused a message: the agent waits on the person, whatever
+	// the screen or the chat say (hdcBlockedError, X: @_Orion0o).
+	case blocked && ps.refused:
+		return true
+	// Blocked with a dialog on its screen: the question is up, whatever the
+	// chat says. An AskUserQuestion missing from the chat left its last
+	// word, the person's message, at work, so only "Needs input" showed
+	// (yetone/alma-releases#963).
+	case blocked && ps.screenAsk:
+		return true
+	}
+	// The chat, from the agent's session file, has the last word: at work on
+	// its next step with no call waiting, it asks nothing, whatever the
+	// screen or an Alma reading it says (herdr.ChatBusy, X: @Orz_C).
+	return (blocked && !ps.boxShows || ps.screenAsk) && !busy
+}
 
 // hdcScreenAsks: agent's screen ends in a choice the banner can answer.
 func hdcScreenAsks(agent, screen string) bool {

@@ -194,7 +194,7 @@ func TestCoreStatusMirrorsNode(t *testing.T) {
 		"if (reported && (reported === 'blocked' || (this.agentOf(t) !== 'claude' && this.agentOf(t) !== 'codex'))) continue;",
 		"const written = entry?.file === file ? Math.max(st.mtime, now) : st.mtime;",
 		"if (state === 'done' && entry.written < this.startedAt) state = 'idle';",
-		"else if (state === 'working' && entry.turn.toolPending && now - entry.written > 1_500) {",
+		"else if (state === 'working' && turn.toolPending && now - entry.written > 1_500) {",
 		"return (s.status === 'idle' || s.status === 'shell') && s.statusAt ? s.statusAt : null;",
 		"if ((this.screenReadAt.get(address) ?? 0) > now - 2_000) return;",
 	} {

@@ -410,6 +410,11 @@ export function pickerOpen(screen: string): boolean {
     return n >= 2 && /^╰─.*╯$/.test(rows[n - 1].trim()) && /^[│\s]*↑\/↓ models\b/.test(rows[n - 2]);
 }
 
+/** Whether a screen shows a question Codex asked while it works on, opened or folded under its input box. */
+export function codexQuestionWaits(screen: string): boolean {
+    return codexQueuedRow(blankHcNotes(screen.split(/\r?\n/))) >= 0;
+}
+
 const OPTION = /^\s*(?:[│|]\s*)?(?:[❯›>]\s*)?(\d+)\.\s+(.*?)\s*(?:│.*)?$/;
 
 /**

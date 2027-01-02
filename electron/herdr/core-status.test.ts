@@ -2,7 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { agyAsks, agyDialogAsks, agyTurn, claudeComposer, claudeTurn, composerHoldsPaste, codexTurn, hermesScreen, piTurn, piTurnRuns, pickerOpen, showsChoice, tailLines, transcriptBusy, waitsOnPerson } from './core-status';
+import { agyAsks, agyDialogAsks, agyTurn, claudeComposer, claudeTurn, codexQuestionWaits, composerHoldsPaste, codexTurn, hermesScreen, piTurn, piTurnRuns, pickerOpen, showsChoice, tailLines, transcriptBusy, waitsOnPerson } from './core-status';
 
 const j = (...lines: object[]) => lines.map(l => JSON.stringify(l));
 const assistant = (stop_reason: string | null, ...content: object[]) => ({ type: 'assistant', message: { role: 'assistant', stop_reason, content } });
@@ -113,6 +113,16 @@ describe('claudeTurn and what a person runs without asking Claude', () => {
             toolPending: false,
             at: Date.parse('2026-11-09T10:00:00.000Z'),
         });
+    });
+});
+
+describe('codexQuestionWaits', () => {
+    it('is true for as long as the screen shows a question Codex asked while it works on', () => {
+        const folded = ['• Working (3m 02s • esc to interrupt)', '', '• Queued follow-up inputs', '  ? 2 questions', '    ⇧← to answer', '', '› ', '  ? for shortcuts'];
+        expect(codexQuestionWaits(folded.join('\n'))).toBe(true);
+        expect(codexQuestionWaits(folded.join('\r\n'))).toBe(true);
+        expect(codexQuestionWaits(['• Working (3m 02s • esc to interrupt)', '', '› ', '  ? for shortcuts'].join('\n'))).toBe(false);
+        expect(codexQuestionWaits('')).toBe(false);
     });
 });
 

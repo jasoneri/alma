@@ -71,6 +71,10 @@ type CoreStatus struct {
 	transcripts map[string]transcriptAt
 	// asking: whether a terminal's screen, as last read, waits on the person.
 	asking map[string]bool
+	// codexAsked: the terminals whose screen, as last read, shows a question
+	// Codex asked while it works on. Only the screen takes it back: the call
+	// in the session file is soon further back than what is read of it.
+	codexAsked map[string]bool
 	// screenOf: the agent whose own way a terminal's screen was last read:
 	// "agy" for a dialog of its own (AgyDialogAsks), "hermes" for all it does
 	// (HermesScreen), none for WaitsOnPerson.
@@ -95,6 +99,7 @@ func NewCoreStatus(deps CoreStatusDeps) *CoreStatus {
 		turns:         map[string]*statusTurn{},
 		transcripts:   map[string]transcriptAt{},
 		asking:        map[string]bool{},
+		codexAsked:    map[string]bool{},
 		screenOf:      map[string]string{},
 		hermes:        map[string]string{},
 		screenReadAt:  map[string]float64{},
@@ -234,6 +239,11 @@ func (s *CoreStatus) ScreenRead(address, text string) {
 		}
 	default:
 		s.asking[address] = WaitsOnPerson(text)
+		if CodexQuestionWaits(text) {
+			s.codexAsked[address] = true
+		} else {
+			delete(s.codexAsked, address)
+		}
 	}
 }
 
@@ -525,6 +535,17 @@ func (s *CoreStatus) InferStatus(terminals []*jsonx.Object) {
 			said.ToolPending = false
 			turn = &said
 		}
+		// Codex works on after it has asked, and what it writes pushes the
+		// question, then the turn's start, out of the tail that is read. Its
+		// screen still shows it (X: @Puremilk_chun).
+		if agent == "codex" && s.codexAsked[address] {
+			said := Turn{State: "working"}
+			if turn != nil {
+				said = *turn
+			}
+			said.AsyncAsks = true
+			turn = &said
+		}
 		if turn == nil {
 			continue
 		}
@@ -619,6 +640,11 @@ func (s *CoreStatus) InferStatus(terminals []*jsonx.Object) {
 	for a := range s.asking {
 		if !kept[a] {
 			delete(s.asking, a)
+		}
+	}
+	for a := range s.codexAsked {
+		if !kept[a] {
+			delete(s.codexAsked, a)
 		}
 	}
 	for a := range s.screenReadAt {

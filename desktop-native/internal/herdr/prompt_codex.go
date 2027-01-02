@@ -45,6 +45,13 @@ var (
 	reCodexAskPlace = lazyre.New(`^Question \d+/\d+$`)
 )
 
+// CodexQuestionWaits is whether a screen shows a question Codex asked while
+// it works on, opened or folded under its input box.
+func CodexQuestionWaits(screen string) bool {
+	row, _ := codexQueuedRow(blankHcNotes(strings.Split(PromptStripAnsi(screen), "\n")))
+	return row >= 0
+}
+
 // codexQueuedRow returns the line index of the "⇧← to answer" hint and the
 // queued question count when Codex's collapsed async question indicator is
 // visible near the bottom of the screen; the opened questions' keys row and
@@ -75,6 +82,10 @@ func codexQueuedRow(lines []string) (row, count int) {
 	}
 	return -1, 0
 }
+
+// IsCodexQueued is whether p is Codex's question still folded under its
+// input box: one choice, which opens it with ⇧←.
+func IsCodexQueued(p *PendingPrompt) bool { return isCodexQueuedPrompt(p) }
 
 // isCodexQueuedPrompt reports whether p was built from Codex's collapsed
 // "Queued follow-up inputs / ? N question / ⇧← to answer" indicator.
