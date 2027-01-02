@@ -133,7 +133,7 @@ func resolveBundle(dir string) *Launch {
 			"ALMA_RESOURCES_PATH=" + filepath.Join(dir, "resources"),
 			// The server spawns `node` for the alma CLI and skills: the
 			// bundled one, which the native modules match.
-			"PATH=" + filepath.Dir(node) + string(os.PathListSeparator) + os.Getenv("PATH"),
+			"PATH=" + bundlePath(filepath.Dir(node), os.Getenv("PATH")),
 			"ALMA_NATIVE_BUNDLE=1",
 			// getAppPath() of the headless server: where it looks for
 			// caltool/CalTool.app (calendarDateSources.ts) and dev fallbacks.
@@ -155,6 +155,32 @@ func resolveBundle(dir string) *Launch {
 		}
 	}
 	return nil
+}
+
+// bundlePath is the server's PATH: the bundle's Node first, then the
+// person's own folders, then the npx that comes with Alma (almapack's
+// npx.go), for a computer that has none.
+func bundlePath(runtimeDir, path string) string {
+	dirs := []string{runtimeDir}
+	if path != "" {
+		dirs = append(dirs, path)
+	}
+	return strings.Join(append(dirs, filepath.Join(runtimeDir, "own-npx")), string(os.PathListSeparator))
+}
+
+// npxLast is a PATH with Alma's own npx moved back to its end, after folders
+// were added to it.
+func npxLast(path string) string {
+	sep := string(os.PathListSeparator)
+	var dirs, own []string
+	for _, d := range strings.Split(path, sep) {
+		if strings.HasSuffix(filepath.ToSlash(d), "/alma-server/runtime/own-npx") {
+			own = append(own, d)
+		} else {
+			dirs = append(dirs, d)
+		}
+	}
+	return strings.Join(append(dirs, own...), sep)
 }
 
 // GoServerPath is the bundle's Go server, go/alma-server[.exe], or "" when

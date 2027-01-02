@@ -125,6 +125,17 @@ func TestResolveBundle(t *testing.T) {
 	if !strings.Contains(strings.Join(l.Env, "\n"), "ALMA_RESOURCES_PATH="+filepath.Join(dir, "resources")) || !slices.Contains(l.Env, "ALMA_APP_PATH="+dir) {
 		t.Fatalf("env %v", l.Env)
 	}
+	// Alma's Node goes first on PATH, its npx last: a computer without one
+	// still has it, and the person's own comes before it.
+	sep := string(os.PathListSeparator)
+	i := slices.IndexFunc(l.Env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") })
+	npx := filepath.Join(dir, "runtime", "own-npx")
+	if i < 0 || !strings.HasPrefix(l.Env[i], "PATH="+filepath.Join(dir, "runtime")+sep) || !strings.HasSuffix(l.Env[i], sep+npx) {
+		t.Fatalf("PATH %v", l.Env)
+	}
+	if got := npxLast(strings.Join([]string{"/a", npx, "/b"}, sep)); got != strings.Join([]string{"/a", "/b", npx}, sep) {
+		t.Fatalf("npxLast = %s", got)
+	}
 
 	// With the Go server bundled, it starts and runs Node; ALMA_GO_SERVER=0
 	// starts Node alone.

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/yetone/alma/server-go/internal/httpx"
 	"github.com/yetone/alma/server-go/internal/jsonx"
 	"github.com/yetone/alma/server-go/internal/modelcaps"
+	"github.com/yetone/alma/server-go/internal/router"
 )
 
 // G442: POST /api/providers/:id/models/fetch for an ACP provider, run in Go
@@ -54,11 +56,19 @@ func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row *jsonx.Object) (
 		}
 	}
 
-	run, ok := s.ACPDiscover(ctx, db, row)
+	// A client that leaves doesn't end it (a phone locked halfway); the
+	// provider's removal does.
+	actx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	run, ok := s.ACPDiscover(actx, db, row)
 	if !ok {
 		return nil, nil, httpx.DeferBecause("acp launch")
 	}
+	id, _ := row.Val("id").(string)
+	s.asking.Store(id, &stop)
 	b, err := run()
+	s.asking.CompareAndDelete(id, &stop)
+	s.downloads.Delete(id)
 	if err != nil {
 		return nil, acpDiscoverAnswer(acpCommand, err), nil
 	}
@@ -67,6 +77,27 @@ func (s *Service) fetchACP(ctx context.Context, db *sql.DB, row *jsonx.Object) (
 		return nil, nil, err
 	}
 	return uniqueFetched(list), nil, nil
+}
+
+// Downloaded is where the discovery of a provider's agent says how many bytes
+// npx has fetched for it.
+func (s *Service) Downloaded(id string) func(int64) {
+	return func(n int64) { s.downloads.Store(id, n) }
+}
+
+// FetchProgress is GET /api/providers/:id/models/fetch/progress: {active,
+// bytes} of the fetch that is starting an agent, which the first time
+// downloads it. Go only.
+func (s *Service) FetchProgress(w http.ResponseWriter, r *http.Request, _ []byte, _ bool) error {
+	n, active := s.downloads.Load(router.Param(r, "id"))
+	o := jsonx.NewObject()
+	o.Set("active", active)
+	if !active {
+		n = int64(0)
+	}
+	o.Set("bytes", n)
+	httpx.JSON(w, r, 200, o)
+	return nil
 }
 
 // acpLinkedModels lists the linked provider's models: ok false falls back
@@ -226,9 +257,21 @@ func firstTruthy(vs ...any) any {
 // is, else not found or timed out with the install hint, else the error.
 func acpDiscoverAnswer(acpCommand string, err error) *early {
 	msg := err.Error()
+	// reason is for the clients that say it in words of their own.
+	reason := ""
+	var why interface{ AcpReason() string }
+	if errors.As(err, &why) {
+		reason = why.AcpReason()
+	}
+	answer := func(o *jsonx.Object) *early {
+		if reason != "" {
+			o.Set("reason", reason)
+		}
+		return &early{500, o}
+	}
 	var said interface{ AcpAgentSaid() bool }
 	if errors.As(err, &said) && said.AcpAgentSaid() {
-		return &early{500, errorBody(msg)}
+		return answer(errorBody(msg))
 	}
 	has := func(subs ...string) bool {
 		for _, sub := range subs {
@@ -257,7 +300,7 @@ func acpDiscoverAnswer(acpCommand string, err error) *early {
 	} else {
 		o.Set("details", "Make sure the ACP command is installed and accessible in your PATH")
 	}
-	return &early{500, o}
+	return answer(o)
 }
 
 // discoveredModels reads the session: the "model" config option's choices

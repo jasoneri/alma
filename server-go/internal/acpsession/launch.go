@@ -60,6 +60,12 @@ func fileExists(p string) bool {
 	return err == nil
 }
 
+// isProgram leaves out a folder that has a program's name.
+func isProgram(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && !fi.IsDir()
+}
+
 var hasExtRE = lazyre.New(`(?i)\.[a-z0-9]+$`)
 
 func splitNonEmpty(s, sep string) []string {
@@ -96,7 +102,7 @@ func (h Host) commandCandidatesIn(command, pathValue string) []string {
 	var out []string
 	for _, dir := range splitNonEmpty(pathValue, h.delim()) {
 		for _, ext := range h.pathExts(command) {
-			if c := filepath.Join(dir, command+ext); fileExists(c) {
+			if c := filepath.Join(dir, command+ext); isProgram(c) {
 				out = append(out, c)
 			}
 		}
@@ -660,24 +666,46 @@ func (h Host) ResolveAcpLaunch(command string, args []string) ResolvedAcpLaunch 
 		}
 	}
 	if known {
-		spec := agent.PackageName
-		if agent.NpxVersion != "" {
-			spec += "@" + agent.NpxVersion
+		if command == "codex-acp" {
+			if sp, ok := h.ownCodexLaunch(final); ok {
+				return ResolvedAcpLaunch{sp, "npx", "npx:" + agent.PackageName}
+			}
 		}
-		return ResolvedAcpLaunch{h.ResolveSpawnable(h.npxExecutable(), append([]string{"-y", spec}, final...)), "npx", "npx:" + agent.PackageName}
+		return h.npxLaunch(command, final)
 	}
 	return ResolvedAcpLaunch{h.ResolveSpawnable(command, final), "local", "unresolved"}
 }
 
+// npxLaunch runs a known agent's package through npx.
+func (h Host) npxLaunch(command string, args []string) ResolvedAcpLaunch {
+	agent := BuiltinAcpAgents[command]
+	spec := agent.PackageName
+	if agent.NpxVersion != "" {
+		spec += "@" + agent.NpxVersion
+	}
+	return ResolvedAcpLaunch{h.ResolveSpawnable(h.npxExecutable(), append([]string{"-y", spec}, args...)), "npx", "npx:" + agent.PackageName}
+}
+
 // npxExecutable is npxExecutable: npx by absolute path off Windows, found on
 // the PATH the agent runs under, so a PATH override can't make it ENOENT.
+// Alma's own (ownnpx.go) where there is none, or the one found doesn't work.
 func (h Host) npxExecutable() string {
+	own := h.OwnNpx()
 	if h.win() {
+		found := h.npxOf(h.ResolveSpawnable("npx", nil))
+		if own != "" && (!h.isAbsPath(found) || h.npxIsBroken(found)) {
+			return own
+		}
 		return "npx"
 	}
 	_, p := h.AugmentedAcpPath()
-	if c := h.commandCandidatesIn("npx", p); len(c) > 0 {
-		return c[0]
+	for _, c := range h.commandCandidatesIn("npx", p) {
+		if !h.npxIsBroken(c) {
+			return c
+		}
+	}
+	if own != "" {
+		return own
 	}
 	return "npx"
 }
@@ -725,6 +753,16 @@ func (h Host) BuildAcpEnv(resolvedCommand string, apiEnv map[string]*string, res
 	if IsNpxCommand(resolvedCommand) {
 		out["npm_config_cache"] = h.AcpNpmCacheDir()
 		out["NPM_CONFIG_CACHE"] = h.AcpNpmCacheDir()
+	}
+	if runsOwnCodex(resolvedArgs) { // ownnpx.go
+		if !h.win() { // where a whole install goes (own-codex.mjs)
+			out["ALMA_NPX_CACHE"] = h.AcpNpmCacheDir()
+		}
+		out["npm_config_cache"] = h.ownCodexCacheDir()
+		if !h.win() { // its names don't tell capitals apart
+			out["NPM_CONFIG_CACHE"] = h.ownCodexCacheDir()
+		}
+		out["CODEX_PATH"] = h.ownCodex()
 	}
 	for _, g := range []string{"CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SSE_PORT"} {
 		if h.getenv(g) != "" {
@@ -796,5 +834,14 @@ func AcpInitTimeoutMs(launcher string) int {
 	return 15_000
 }
 
-// PurgeAcpNpxCache is purgeAcpNpxCache (best effort).
-func (h Host) PurgeAcpNpxCache() { _ = os.RemoveAll(filepath.Join(h.AcpNpmCacheDir(), "_npx")) }
+// PurgeAcpNpxCache is purgeAcpNpxCache (best effort): whether there was an
+// install to drop.
+func (h Host) PurgeAcpNpxCache() bool {
+	had := false
+	for _, c := range []string{h.AcpNpmCacheDir(), h.ownCodexCacheDir()} {
+		dir := filepath.Join(c, "_npx")
+		had = had || fileExists(dir)
+		_ = os.RemoveAll(dir)
+	}
+	return had
+}

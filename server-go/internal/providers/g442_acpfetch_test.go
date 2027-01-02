@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yetone/alma/server-go/internal/httpx"
 	"github.com/yetone/alma/server-go/internal/jsonx"
@@ -201,6 +202,41 @@ func TestG442ACPFetch(t *testing.T) {
 	}
 }
 
+type g442Why struct{ error }
+
+func (g442Why) AcpReason() string { return "sign_in" }
+
+// While an agent is downloaded for the fetch, the clients can ask how far it
+// is; a failure says why in a word.
+func TestFetchProgressAndReason(t *testing.T) {
+	r := newRig(t)
+	r.svc.Caps = g442Caps{}
+	progress := func() string {
+		rec, err := r.do(t, "GET", "/api/providers/a/models/fetch/progress", "")
+		if err != nil || rec.Code != 200 {
+			t.Fatalf("progress: %v", err)
+		}
+		return strings.TrimSpace(rec.Body.String())
+	}
+	during := ""
+	r.svc.ACPDiscover = func(context.Context, *sql.DB, *jsonx.Object) (func() ([]byte, error), bool) {
+		return func() ([]byte, error) {
+			r.svc.Downloaded("a")(45_000_000)
+			during = progress()
+			return nil, g442Why{errors.New("Authentication required")}
+		}, true
+	}
+	t.Setenv("ALMA_NODE_ACP_FETCH", "")
+	r.insert(t, map[string]any{"id": "a", "type": "acp", "acpCommand": "codex-acp"})
+	code, o := r.fetchModels(t, "a")
+	if during != `{"active":true,"bytes":45000000}` || progress() != `{"active":false,"bytes":0}` {
+		t.Errorf("during %s, after %s", during, progress())
+	}
+	if code != 500 || o.Val("reason") != "sign_in" {
+		t.Errorf("%d %s", code, jsonx.MarshalString(o))
+	}
+}
+
 // G442: keepACPCaps copies the stored depths and Fast only where the
 // fetch lacks them.
 func TestG442KeepACPCaps(t *testing.T) {
@@ -347,5 +383,38 @@ func TestG442ACPFetchAppliesProbedPerModelCaps(t *testing.T) {
 		if !strings.Contains(stored, want) {
 			t.Errorf("stored lacks %s\ngot: %s", want, stored)
 		}
+	}
+}
+
+// Removing a provider ends the download of its agent: that is what Cancel
+// on the first run's card comes to.
+func TestDeleteEndsTheDiscovery(t *testing.T) {
+	r := newRig(t)
+	r.svc.Caps = g442Caps{}
+	started := make(chan struct{})
+	r.svc.ACPDiscover = func(ctx context.Context, _ *sql.DB, _ *jsonx.Object) (func() ([]byte, error), bool) {
+		return func() ([]byte, error) {
+			close(started)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(5 * time.Second):
+				return nil, errors.New("it went on")
+			}
+		}, true
+	}
+	t.Setenv("ALMA_NODE_ACP_FETCH", "")
+	r.insert(t, map[string]any{"id": "a", "type": "acp", "acpCommand": "codex-acp"})
+	done := make(chan string, 1)
+	go func() {
+		_, o := r.fetchModels(t, "a")
+		done <- jsonx.MarshalString(o)
+	}()
+	<-started
+	if rec, err := r.do(t, "DELETE", "/api/providers/a", ""); err != nil || rec.Code != 204 {
+		t.Fatalf("delete: %v", err)
+	}
+	if got := <-done; !strings.Contains(got, "context canceled") {
+		t.Fatalf("ended with %s", got)
 	}
 }

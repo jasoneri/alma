@@ -314,12 +314,8 @@ func (p *packer) nodeBinary() (string, error) {
 
 // npmFor is how to run the npm that ships with node.
 func npmFor(node string) []string {
-	dir := filepath.Dir(node)
-	for _, cli := range []string{
-		filepath.Join(dir, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js"),
-		filepath.Join(dir, "node_modules", "npm", "bin", "npm-cli.js"),
-	} {
-		if exists(cli) {
+	for _, dir := range npmDirs(node) {
+		if cli := filepath.Join(dir, "bin", "npm-cli.js"); exists(cli) {
 			return []string{node, cli}
 		}
 	}
@@ -353,6 +349,9 @@ func (p *packer) stage() error {
 		return err
 	}
 	if err := p.z1Runtime(filepath.Join(srv, "runtime"), nodeName); err != nil { // z1_electron.go: alma-server
+		return err
+	}
+	if err := p.stageNpx(filepath.Join(srv, "runtime"), node); err != nil { // npx.go
 		return err
 	}
 	if err := p.fa6SignServer(filepath.Join(res, filepath.FromSlash(z1RuntimeRel(p.goos)))); err != nil { // fa6_win.go

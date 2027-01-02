@@ -149,6 +149,7 @@ func acpLaunch(ctx context.Context, p *jsonx.Object, linked func(context.Context
 	}
 	if withKey {
 		l.Launcher, l.Purge = launch.Launcher, host.PurgeAcpNpxCache
+		l.Fallbacks = host.AcpFallbacks(acpCommand, args, launch)
 	}
 	return l, true
 }

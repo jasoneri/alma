@@ -64,7 +64,7 @@ func buildDaemonSpecFromLaunch(l *Launch, port int, appVersion, keychainService 
 	}
 	env := daemon.EnvSliceToMap(l.Env)
 	home, _ := os.UserHomeDir()
-	env["PATH"] = daemon.MergePath(runtime.GOOS, home, env["PATH"], os.Getenv("PATH"))
+	env["PATH"] = npxLast(daemon.MergePath(runtime.GOOS, home, env["PATH"], os.Getenv("PATH")))
 	if appVersion == "" {
 		if appPath := env["ALMA_APP_PATH"]; appPath != "" {
 			appVersion = BundleVersion(appPath)

@@ -14,6 +14,9 @@ func (m *Manager) LaunchEnv(command string, args []string, apiEnv map[string]*st
 	return env
 }
 
+// NpxDownload follows the downloads of an agent that is starting through npx.
+func (m *Manager) NpxDownload() *NpxDownload { return m.d.Host.NpxDownload() }
+
 // DisposeLoose is disposeAcpProvider for an agent no session owns (the
 // provider test's): its process tree is ended as a session's would be.
 func (m *Manager) DisposeLoose(a Agent) {

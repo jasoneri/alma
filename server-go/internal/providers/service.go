@@ -82,6 +82,9 @@ type Service struct {
 	changedOnce sync.Once // changedCh: magpieChanged
 	changedCh   chan struct{}
 	fetch       *netFetcher
+
+	downloads sync.Map // provider id → int64: Downloaded
+	asking    sync.Map // provider id → *context.CancelFunc: its agent's discovery
 }
 
 var errDefer = httpx.ErrDefer
@@ -111,6 +114,7 @@ func (s *Service) Register(r *router.Registry) {
 	r.Handle(http.MethodGet, "/api/models", Group, false, s.Models)
 	r.Handle(http.MethodGet, "/api/providers/:id/models", Group, false, s.ProviderModels)
 	r.Handle(http.MethodPost, "/api/providers/:id/models/fetch", Group, false, s.FetchModels)
+	r.Handle(http.MethodGet, "/api/providers/:id/models/fetch/progress", Group, false, s.FetchProgress)
 	r.Handle(http.MethodPut, "/api/providers/:id/models", Group, true, s.PutModels)
 	r.Handle(http.MethodPost, "/api/providers/:id/test", Group, true, s.Test) // B43
 	r.Handle(http.MethodGet, "/api/providers/:id/gateway-quotas", Group, false, s.GatewayQuotas)
@@ -472,6 +476,9 @@ func (s *Service) Delete(w http.ResponseWriter, r *http.Request, _ []byte, _ boo
 	if n == 0 {
 		httpx.Error(w, r, 404, "Provider not found")
 		return nil
+	}
+	if stop, ok := s.asking.Load(id); ok {
+		(*stop.(*context.CancelFunc))() // an agent still being downloaded for it
 	}
 	data := jsonx.NewObject()
 	data.Set("id", id)

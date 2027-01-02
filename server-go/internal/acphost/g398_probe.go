@@ -21,12 +21,17 @@ type ProbeLaunch struct {
 	Cwd          string
 	AuthMethodID string
 	APIEnv       map[string]*string
-	// Launcher, Timeout and Purge are the model discovery's (G442): how
-	// the command runs (npx gets a second try), each try's limit (0:
-	// acpInitTimeoutMs), and the npx cache purge before that try.
-	Launcher string
-	Timeout  time.Duration
-	Purge    func()
+	// The rest is the model discovery's (G442): how the command runs (npx
+	// gets more tries), each try's limit (0: acpInitTimeoutMs), the npx
+	// cache purge before another try (false: nothing was there), the other
+	// ways to start it, the proxy npm takes as long as it gets somewhere
+	// through it, and who hears how many bytes npx has downloaded.
+	Launcher  string
+	Timeout   time.Duration
+	Purge     func() bool
+	Fallbacks []acpsession.AcpFallback
+	Proxy     string
+	Progress  func(bytes int64)
 }
 
 // ProbeSession is testProvider's ACP branch (G398): a throwaway agent, one

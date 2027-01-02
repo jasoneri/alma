@@ -23,47 +23,124 @@ func (e *AgentSaidError) Error() string { return e.Msg }
 // AcpAgentSaid marks the error for callers that do not import this package.
 func (e *AgentSaidError) AcpAgentSaid() bool { return true }
 
+// Why a discovery failed, for the client to say what to do about it.
+const (
+	ReasonNoProgram = "no_program" // the command isn't on this computer
+	ReasonSignIn    = "sign_in"    // the agent runs, and wants a sign-in
+	ReasonDownload  = "download"   // npm couldn't fetch the agent
+	ReasonTimeout   = "timeout"    // no answer
+	ReasonExited    = "exited"     // the agent ended, or said no
+)
+
+// discoverError is a failed discovery with its reason.
+type discoverError struct {
+	error
+	reason string
+}
+
+func (e *discoverError) Unwrap() error { return e.error }
+
+// AcpReason is why, for callers that do not import this package.
+func (e *discoverError) AcpReason() string { return e.reason }
+
+var (
+	signInRE = lazyre.New(`(?i)auth(entication|orization)? (is )?required|not (signed|logged) in|please (sign|log) ?in|unauthorized`)
+	npmNetRE = lazyre.New(`(?i)npm (err!|error|warn)[^\n]*(ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNREFUSED|ECONNRESET|EHOSTUNREACH|ENETUNREACH|ERR_SOCKET_TIMEOUT|EPROTO|CERT_|self[- ]signed|E[45]\d\d\b|network)`)
+)
+
+func discoverReason(err error, stderr string, timedOut bool) string {
+	var spawn *acp.SpawnError
+	var re *acp.RequestError
+	var exited *acp.ExitedError
+	if errors.As(err, &exited) && exited.Stderr != "" {
+		stderr = exited.Stderr
+	}
+	switch {
+	case errors.As(err, &spawn):
+		return ReasonNoProgram
+	case errors.As(err, &re) && (re.Code == -32000 || signInRE.MatchString(re.Detail())):
+		return ReasonSignIn
+	case npmNetRE.MatchString(stderr):
+		return ReasonDownload
+	case timedOut:
+		return ReasonTimeout
+	}
+	return ReasonExited
+}
+
 // DiscoverSession is fetchProviderModels' ACP discovery (G442): a throwaway
-// agent's session/new answer, as JSON, the agent ended. Each try has
-// acpInitTimeoutMs; an npx launch gets a second one after its cache is
-// purged, unless the spawn itself failed. The error is what Node's catch
-// reads: an *AgentSaidError, else the message (a JSON-RPC error's with its
-// detail, the timeout's).
+// agent's session/new answer, as JSON, the agent ended. The error is what
+// Node's catch reads: an *AgentSaidError, else the message (a JSON-RPC
+// error's with its detail, the timeout's).
+//
+// Each try has acpInitTimeoutMs, and longer while npx is still downloading:
+// the limit used to end the first start of Codex, 180 MB, on most
+// connections, and the next try began it from nothing. An npx launch that
+// ends without an answer is tried again after its cache is purged, then the
+// other ways (acpsession's AcpFallbacks); one that answered is not.
 func (h *Host) DiscoverSession(ctx context.Context, l ProbeLaunch) ([]byte, error) {
 	timeout := l.Timeout
 	if timeout <= 0 {
 		timeout = time.Duration(acpsession.AcpInitTimeoutMs(l.Launcher)) * time.Millisecond
 	}
-	tries := 1
+	var dl *acpsession.NpxDownload
 	if l.Launcher == "npx" {
-		tries = 2
+		dl = h.mgr.NpxDownload()
 	}
-	for try := 1; ; try++ {
-		b, tail, timedOut, err := h.discoverOnce(ctx, l, timeout)
+	ways := append([]acpsession.AcpFallback{{SpawnableCommand: acpsession.SpawnableCommand{Command: l.Command, Args: l.Args}}}, l.Fallbacks...)
+	purged := false
+	for {
+		l.Command, l.Args = ways[0].Command, ways[0].Args
+		b, tail, timedOut, err := h.discoverOnce(ctx, l, timeout, dl)
+		reason := ""
+		if err != nil {
+			reason = discoverReason(err, tail, timedOut)
+		}
+		// An agent that asks for a sign-in was started too.
+		if ways[0].Worked != nil && (err == nil || reason == ReasonSignIn) {
+			ways[0].Worked()
+		}
 		if err == nil {
 			return b, nil
 		}
-		var spawn *acp.SpawnError
-		if try >= tries || errors.As(err, &spawn) {
-			return nil, discoverFailure(l.AcpCommand, err, tail, timedOut)
+		failed := &discoverError{discoverFailure(l.AcpCommand, err, tail, timedOut), reason}
+		if dl == nil || ctx.Err() != nil || reason == ReasonSignIn || timedOut && dl.Bytes() > 0 {
+			return nil, failed
 		}
-		h.d.Log("[ACP] Discovery attempt %d failed for %q; purging npx cache and retrying: %v", try, l.AcpCommand, err)
-		if l.Purge != nil {
-			l.Purge()
+		purge := func() bool {
+			ok := !purged && l.Purge != nil && l.Purge()
+			purged = true
+			return ok
+		}
+		switch {
+		case l.Proxy != "" && (reason == ReasonDownload || timedOut):
+			h.d.Log("[ACP] Discovery failed for %q; trying without the proxy: %v", l.AcpCommand, err)
+			l.Proxy = ""
+		case reason != ReasonNoProgram && purge():
+			h.d.Log("[ACP] Discovery failed for %q; purged the npx cache, trying again: %v", l.AcpCommand, err)
+		case reason != ReasonDownload && !timedOut && len(ways) > 1:
+			h.d.Log("[ACP] Discovery failed for %q; trying another npx: %v", l.AcpCommand, err)
+			ways = ways[1:]
+		default:
+			return nil, failed
 		}
 	}
 }
 
 // discoverOnce is one try: the session's answer, else the error, what the
 // agent wrote to stderr, and whether the try ran out of time.
-func (h *Host) discoverOnce(ctx context.Context, l ProbeLaunch, timeout time.Duration) ([]byte, string, bool, error) {
+func (h *Host) discoverOnce(ctx context.Context, l ProbeLaunch, timeout time.Duration, dl *acpsession.NpxDownload) ([]byte, string, bool, error) {
 	tail := &stderrBuf{}
 	var w io.Writer = tail
 	if h.d.Stderr != nil {
 		w = io.MultiWriter(h.d.Stderr, tail)
 	}
+	env := h.mgr.LaunchEnv(l.Command, l.Args, l.APIEnv)
+	if l.Proxy != "" {
+		env["npm_config_proxy"], env["npm_config_https_proxy"] = l.Proxy, l.Proxy
+	}
 	p := acp.NewProvider(acp.Settings{
-		Command: l.Command, Args: l.Args, Env: h.mgr.LaunchEnv(l.Command, l.Args, l.APIEnv),
+		Command: l.Command, Args: l.Args, Env: env,
 		Session:      jsjson.Obj("cwd", l.Cwd, "mcpServers", []any{}),
 		AuthMethodID: l.AuthMethodID,
 		Stderr:       w,
@@ -71,11 +148,15 @@ func (h *Host) discoverOnce(ctx context.Context, l ProbeLaunch, timeout time.Dur
 	})
 	defer h.mgr.DisposeLoose(&acpsession.ModelAgent{Provider: p})
 	tctx, cancel := context.WithTimeout(ctx, timeout)
+	ranOut := func() bool { return errors.Is(tctx.Err(), context.DeadlineExceeded) }
+	if dl != nil {
+		cancel()
+		tctx, cancel, ranOut = dl.Wait(ctx, timeout, l.Progress)
+	}
 	defer cancel()
 	resp, err := p.InitSession(tctx, nil)
 	if err != nil {
-		timedOut := errors.Is(tctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
-		return nil, tail.String(), timedOut, err
+		return nil, tail.String(), ranOut() && ctx.Err() == nil, err
 	}
 	if resp == nil {
 		resp = jsjson.NewObject()

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,7 @@ func TestG442DiscoverSession(t *testing.T) {
 	// Silent agent, not npx: one try, the timeout message.
 	spawns = 0
 	purged := 0
-	l.Purge = func() { purged++ }
+	l.Purge = func() bool { purged++; return true }
 	spawn = g442Silent("")
 	_, err = h.DiscoverSession(ctx, l)
 	if err == nil || err.Error() != `Timeout: "claude-code-acp" did not respond. Make sure it is installed and working.` || spawns != 1 || purged != 0 {
@@ -128,6 +129,113 @@ func TestG442DiscoverSession(t *testing.T) {
 	_, err = h.DiscoverSession(ctx, l)
 	if err == nil || !strings.HasPrefix(err.Error(), `"claude-code-acp" could not be started: "fake-agent" was not found`) || spawns != 1 || purged != 0 || !errors.As(err, &said) {
 		t.Fatalf("spawn: %v (spawns %d, purged %d)", err, spawns, purged)
+	}
+}
+
+// g442Exits is an agent that prints stderr and ends.
+func g442Exits(stderr string) acp.SpawnFunc {
+	return func(_ string, _ []string, _ string, _ []string, w io.Writer) (*acp.AgentProcess, error) {
+		_, _ = io.WriteString(w, stderr)
+		toR, toW := io.Pipe()
+		fromR, fromW := io.Pipe()
+		toR.Close()
+		fromW.Close()
+		return &acp.AgentProcess{Stdout: fromR, Stdin: toW, Kill: func() error { return nil }}, nil
+	}
+}
+
+// Every way to start the agent is tried, the one that works remembered, and
+// the error says why it failed.
+func TestDiscoverTriesTheOtherWays(t *testing.T) {
+	var spawn acp.SpawnFunc
+	spawns := 0
+	h := g442Host(t, &spawn, &spawns)
+	ctx := t.Context()
+	worked := 0
+	way := func(name string) acpsession.AcpFallback {
+		return acpsession.AcpFallback{
+			SpawnableCommand: acpsession.SpawnableCommand{Command: name, Args: []string{"-y"}},
+			Worked:           func() { worked++ },
+		}
+	}
+	l := ProbeLaunch{AcpCommand: "codex-acp", Command: "shim-npx", Cwd: "/work", Launcher: "npx", Timeout: 300 * time.Millisecond,
+		Purge: func() bool { return false }, Fallbacks: []acpsession.AcpFallback{way("alma-npx")}}
+	good := (&fakeAgent{efforts: []string{"low"}}).spawn
+	shim := g442Exits("[npx] Node.js runtime not found.\n")
+	var ran []string
+	spawn = func(c string, a []string, cwd string, env []string, w io.Writer) (*acp.AgentProcess, error) {
+		ran = append(ran, c)
+		if c == "alma-npx" {
+			return good(c, a, cwd, env, w)
+		}
+		return shim(c, a, cwd, env, w)
+	}
+	if _, err := h.DiscoverSession(ctx, l); err != nil || worked != 1 || strings.Join(ran, " ") != "shim-npx alma-npx" {
+		t.Fatalf("%v, worked %d, ran %v", err, worked, ran)
+	}
+
+	reasonOf := func(l ProbeLaunch) (string, error) {
+		_, err := h.DiscoverSession(ctx, l)
+		var why interface{ AcpReason() string }
+		if !errors.As(err, &why) {
+			t.Fatalf("no reason in %v", err)
+		}
+		return why.AcpReason(), err
+	}
+
+	// The agent answered: it wants a sign-in, and asking again won't help.
+	spawns = 0
+	spawn = func(_ string, _ []string, _ string, _ []string, _ io.Writer) (*acp.AgentProcess, error) {
+		toR, toW := io.Pipe()
+		fromR, fromW := io.Pipe()
+		acp.NewConnection(toR, fromW, func(_ context.Context, method string, _ any) (any, error) {
+			if method == acp.MethodInitialize {
+				return jsjson.Obj("protocolVersion", 1, "agentCapabilities", jsjson.NewObject(), "authMethods", []any{}), nil
+			}
+			return nil, &acp.RequestError{Code: -32000, Message: "Authentication required"}
+		}, func(context.Context, string, any) error { return nil })
+		return &acp.AgentProcess{Stdout: fromR, Stdin: toW, Kill: func() error { toR.Close(); fromW.Close(); return nil }}, nil
+	}
+	if why, err := reasonOf(l); why != ReasonSignIn || spawns != 1 {
+		t.Errorf("sign-in: %s after %d tries: %v", why, spawns, err)
+	}
+	// It ran, so the npx that started it is the one to take from now on.
+	asks := spawn
+	spawns, worked = 0, 0
+	spawn = func(c string, a []string, cwd string, env []string, w io.Writer) (*acp.AgentProcess, error) {
+		if c == "alma-npx" {
+			return asks(c, a, cwd, env, w)
+		}
+		return shim(c, a, cwd, env, w)
+	}
+	if why, err := reasonOf(l); why != ReasonSignIn || spawns != 2 || worked != 1 {
+		t.Errorf("sign-in the other way: %s after %d tries, worked %d: %v", why, spawns, worked, err)
+	}
+
+	// No network: the proxy is dropped, then it is over; another npx would
+	// not get there either.
+	spawns = 0
+	var proxies []bool
+	offline := g442Exits("npm ERR! code ENOTFOUND\nnpm ERR! network request to https://registry.npmjs.org failed\n")
+	spawn = func(c string, a []string, cwd string, env []string, w io.Writer) (*acp.AgentProcess, error) {
+		proxies = append(proxies, slices.Contains(env, "npm_config_https_proxy=http://127.0.0.1:7890"))
+		return offline(c, a, cwd, env, w)
+	}
+	p := l
+	p.Proxy = "http://127.0.0.1:7890"
+	if why, err := reasonOf(p); why != ReasonDownload || !slices.Equal(proxies, []bool{true, false}) {
+		t.Errorf("offline: %s, proxies %v: %v", why, proxies, err)
+	}
+
+	spawn = g442Silent("")
+	if why, _ := reasonOf(l); why != ReasonTimeout {
+		t.Error("silent:", why)
+	}
+	spawn = func(string, []string, string, []string, io.Writer) (*acp.AgentProcess, error) {
+		return nil, &exec.Error{Name: "npx", Err: exec.ErrNotFound}
+	}
+	if why, _ := reasonOf(l); why != ReasonNoProgram {
+		t.Error("not there:", why)
 	}
 }
 
