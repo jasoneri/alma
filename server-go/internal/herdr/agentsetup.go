@@ -71,6 +71,33 @@ func claudeSize(ctx context.Context, goos, arch string) (int64, bool) {
 	return int64(size), true
 }
 
+// codexReleases is where Codex's installers look first (tests point it at a
+// local server).
+var codexReleases = "https://releases.openai.com/codex"
+
+// codexSize is the size of the package Codex's installer downloads on this
+// computer: over 100 MB, and a slow network shows nothing else for minutes.
+func codexSize(ctx context.Context, goos, arch string) (int64, bool) {
+	target := map[string]string{"darwin": "apple-darwin", "linux": "unknown-linux-musl", "windows": "pc-windows-msvc"}[goos]
+	if target == "" {
+		return 0, false
+	}
+	a := "x86_64"
+	if arch == "arm64" {
+		a = "aarch64"
+	}
+	release, _ := FetchJSON(ctx, codexReleases+"/channels/latest", 0).(map[string]any)
+	assets, _ := release["assets"].([]any)
+	for _, v := range assets {
+		asset, _ := v.(map[string]any)
+		u, _ := asset["browser_download_url"].(string)
+		if asset["name"] == "codex-package-"+a+"-"+target+".tar.gz" && strings.HasPrefix(u, codexReleases+"/") {
+			return ContentLength(ctx, u, 0)
+		}
+	}
+	return 0, false
+}
+
 // AgentRecipes is AGENT_RECIPES: the agents Alma can install, in the order
 // they are offered (desktop-native herdr.AgentKinds).
 var AgentRecipes = []AgentRecipe{
@@ -84,7 +111,8 @@ var AgentRecipes = []AgentRecipe{
 	{
 		Kind: "codex", Name: "Codex",
 		SHURL: "https://chatgpt.com/codex/install.sh", SHShell: "sh",
-		PS1: "https://chatgpt.com/codex/install.ps1",
+		PS1:  "https://chatgpt.com/codex/install.ps1",
+		Size: codexSize,
 	},
 	{Kind: "opencode", Name: "OpenCode", SHURL: "https://opencode.ai/install", SHShell: "bash"},
 	{Kind: "amp", Name: "Amp", SHURL: "https://ampcode.com/install.sh", SHShell: "bash"},

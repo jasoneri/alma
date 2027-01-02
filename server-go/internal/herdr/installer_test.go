@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,7 +106,11 @@ func newInstallServer(t *testing.T) *installServer {
 		"/ask.sh":  "if [ -t 0 ]; then read -r a; fi\nif ( : </dev/tty ) 2>/dev/null; then echo \"has a terminal\" >&2; exit 3; fi\necho asked-nothing\n",
 		"/page":    "<!doctype html><html>captive portal</html>",
 		"/slow.sh": "sleep 30\n",
-		"/env.sh":  "echo \"term=$TERM non=$NONINTERACTIVE prog=${TERM_PROGRAM:-none}\"\ncase \"$TMPDIR\" in */alma-install-*/tmp) echo tmp-ok;; esac\n",
+		"/big.sh":  "set -eu\nt=$(mktemp -d)\nhead -c 4000 /dev/zero > \"$t/a.tar.gz\"\nsleep 1\necho \"$t\"\nmktemp\nmktemp \"$t/x.XXXXXX\"\nmktemp -d \"$t/y.XXXXXX\"\n",
+		// 3 s of a download that grows all the time; one that stops growing.
+		"/trickle.sh": "t=$(mktemp -d)\nfor i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo x >> \"$t/a.tar.gz\"; sleep 0.2; done\necho trickled in\n",
+		"/stall.sh":   "t=$(mktemp -d)\necho x >> \"$t/a.tar.gz\"\nsleep 30\n",
+		"/env.sh":     "echo \"term=$TERM non=$NONINTERACTIVE prog=${TERM_PROGRAM:-none}\"\ncase \"$TMPDIR\" in */alma-install-*/tmp) echo tmp-ok;; esac\n",
 	}}
 	s.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
@@ -174,6 +179,25 @@ func TestRunInstaller(t *testing.T) {
 		}
 	})
 
+	// On a Mac a bare `mktemp -d` is the user's own temp folder, TMPDIR or
+	// not: Codex's download was never seen.
+	t.Run("sees a download in the folder the script made for itself", func(t *testing.T) {
+		var seen []float64
+		sp := spec("/big.sh")
+		sp.Size = func(context.Context) (int64, bool) { return 8000, true }
+		out, err := RunInstaller(ctx, sp, func(p InstallerProgress) {
+			if p.Step == "download" && p.Progress != nil {
+				seen = append(seen, *p.Progress)
+			}
+		})
+		if err != nil || strings.Count(out, "/alma-install-") != 4 {
+			t.Fatalf("out = %q, err = %v", out, err)
+		}
+		if !slices.Contains(seen, 0.5) {
+			t.Errorf("progress %v, want the half that was there", seen)
+		}
+	})
+
 	t.Run("never waits for an answer", func(t *testing.T) {
 		out, err := RunInstaller(ctx, spec("/ask.sh"), func(InstallerProgress) {})
 		if err != nil {
@@ -225,6 +249,40 @@ func TestRunInstaller(t *testing.T) {
 		}
 		if d := time.Since(start); d > 10*time.Second {
 			t.Errorf("took %v", d)
+		}
+	})
+
+	// alma-releases#1209: a slow download was stopped at 10 minutes, and
+	// everything that had come down was thrown away.
+	t.Run("lets a slow download finish, and stops one that stands still", func(t *testing.T) {
+		idle := installIdle
+		installIdle = 2 * time.Second
+		defer func() { installIdle = idle }()
+		sp := spec("/trickle.sh")
+		sp.Timeout = 500 * time.Millisecond
+		out, err := RunInstaller(ctx, sp, func(InstallerProgress) {})
+		if err != nil || !strings.Contains(out, "trickled in") {
+			t.Fatalf("out = %q, err = %v", out, err)
+		}
+		sp = spec("/stall.sh")
+		sp.Timeout = 1500 * time.Millisecond
+		start := time.Now()
+		_, err = RunInstaller(ctx, sp, func(InstallerProgress) {})
+		if ie := installErr(t, err); ie.Code != "timeout" {
+			t.Errorf("err = %+v", ie)
+		}
+		if d := time.Since(start); d < 2*time.Second || d > 15*time.Second {
+			t.Errorf("stopped after %v", d)
+		}
+
+		long := installLongest
+		installLongest = time.Second
+		defer func() { installLongest = long }()
+		sp = spec("/trickle.sh")
+		sp.Timeout = 500 * time.Millisecond
+		_, err = RunInstaller(ctx, sp, func(InstallerProgress) {})
+		if ie := installErr(t, err); ie.Code != "timeout" {
+			t.Errorf("past the longest: %+v", ie)
 		}
 	})
 }

@@ -254,6 +254,42 @@ func TestClaudeSize(t *testing.T) {
 	}
 }
 
+func TestCodexSize(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/channels/latest":
+			asset := func(name, at string) string {
+				return `{"name":"` + name + `","browser_download_url":"` + at + `"}`
+			}
+			w.Write([]byte(`{"tag_name":"rust-v1.2.3","assets":[` + strings.Join([]string{
+				asset("codex-package-aarch64-apple-darwin.tar.zst", srv.URL+"/zst"),
+				asset("codex-package-aarch64-apple-darwin.tar.gz", srv.URL+"/mac"),
+				asset("codex-package-x86_64-pc-windows-msvc.tar.gz", srv.URL+"/win"),
+				asset("codex-package-x86_64-unknown-linux-musl.tar.gz", "https://example.com/linux"),
+			}, ",") + `]}`))
+		case "/mac":
+			w.Header().Set("Content-Length", "1234")
+		case "/win":
+			w.Header().Set("Content-Length", "5678")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+	old := codexReleases
+	codexReleases = srv.URL
+	defer func() { codexReleases = old }()
+	for _, c := range []struct {
+		goos, arch string
+		want       int64
+	}{{"darwin", "arm64", 1234}, {"windows", "x64", 5678}, {"linux", "x64", 0}, {"linux", "arm64", 0}, {"freebsd", "x64", 0}} {
+		if n, ok := codexSize(context.Background(), c.goos, c.arch); n != c.want || ok != (c.want > 0) {
+			t.Errorf("%s %s = %d %v, want %d", c.goos, c.arch, n, ok, c.want)
+		}
+	}
+}
+
 // TestAgentSetupMirrorsNode: the parts of agent-setup.ts this port follows.
 func TestAgentSetupMirrorsNode(t *testing.T) {
 	src := readNodeSource(t, "agent-setup.ts")

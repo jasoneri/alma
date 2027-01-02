@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
@@ -83,6 +84,14 @@ const (
 	installPoll     = 250 * time.Millisecond
 	// installSizeTimeout bounds asking the release for the download's size.
 	installSizeTimeout = 10 * time.Second
+)
+
+// An installer past its time limit goes on while it still gets something done
+// (a file grows, it prints a line) and ends installIdle after the last of it,
+// installLongest after its start at the latest.
+var (
+	installIdle    = 2 * time.Minute
+	installLongest = time.Hour
 )
 
 var ansiRe = lazyre.New(`\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\r`)
@@ -222,18 +231,24 @@ func ClassifyFailure(log string) string {
 // LargestNewFile is installer.ts largestNewFile: the largest file under
 // dir (depth levels deep) changed since `since`, in bytes.
 func LargestNewFile(dir string, since time.Time, depth int) int64 {
+	best, _ := newFiles(dir, since, depth)
+	return best
+}
+
+// newFiles is LargestNewFile with the sum of all such files beside it.
+func newFiles(dir string, since time.Time, depth int) (best, total int64) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return 0
+		return 0, 0
 	}
-	var best int64
 	// A file's mtime may be the server's (curl -R) or a second behind.
 	floor := since.Add(-2 * time.Second)
 	for _, e := range entries {
 		p := filepath.Join(dir, e.Name())
 		if e.IsDir() {
 			if depth > 0 {
-				best = max(best, LargestNewFile(p, since, depth-1))
+				b, t := newFiles(p, since, depth-1)
+				best, total = max(best, b), total+t
 			}
 			continue
 		}
@@ -245,10 +260,10 @@ func LargestNewFile(dir string, since time.Time, depth int) int64 {
 			continue // gone already
 		}
 		if !st.ModTime().Before(floor) || !fileCtime(st).Before(floor) {
-			best = max(best, st.Size())
+			best, total = max(best, st.Size()), total+st.Size()
 		}
 	}
-	return best
+	return best, total
 }
 
 // fetchHost is new URL(u).host.
@@ -468,6 +483,30 @@ func envWithout(env []string, key string) []string {
 	return out
 }
 
+// macMktemp asks for the same as a bare `mktemp` or `mktemp -d`, in TMPDIR.
+// macOS's own makes those in the user's temp folder whatever TMPDIR says, so
+// Codex's download was out of sight, and stayed on the disk when the run was
+// stopped.
+const macMktemp = `#!/bin/sh
+case "$#$1" in
+0) exec /usr/bin/mktemp "$TMPDIR/tmp.XXXXXXXXXX" ;;
+1-d) exec /usr/bin/mktemp -d "$TMPDIR/tmp.XXXXXXXXXX" ;;
+esac
+exec /usr/bin/mktemp "$@"
+`
+
+// withMktemp is env with macMktemp, kept in dir, first on its PATH; env as it
+// was when that can't be written.
+func withMktemp(env []string, dir string) []string {
+	if os.MkdirAll(dir, 0o755) != nil || os.WriteFile(filepath.Join(dir, "mktemp"), []byte(macMktemp), 0o755) != nil {
+		return env
+	}
+	if path := lookup(env, "PATH"); path != "" {
+		dir += ":" + path
+	}
+	return envWith(env, "PATH", dir)
+}
+
 // RunInstaller is installer.ts runInstaller.
 func RunInstaller(ctx context.Context, spec InstallerSpec, onProgress func(InstallerProgress)) (string, error) {
 	log := NewLogTail(0)
@@ -557,6 +596,9 @@ func RunInstaller(ctx context.Context, spec InstallerSpec, onProgress func(Insta
 		env = with
 		log.Push("# no curl here: Alma stands in for it")
 	}
+	if runtime.GOOS == "darwin" {
+		env = withMktemp(env, filepath.Join(stage, "bin"))
+	}
 	var cmd *exec.Cmd
 	switch {
 	case win:
@@ -575,11 +617,18 @@ func RunInstaller(ctx context.Context, spec InstallerSpec, onProgress func(Insta
 	installerProcAttr(cmd)
 	started := time.Now()
 	watch := append([]string{tmp}, spec.Watch...)
-	var best int64
+	var best, had int64
+	var moved time.Time    // when it last wrote a file
+	var spoke atomic.Int64 // when it last said something, Unix ms
 	sent := -1
 	tick := func() {
+		var all int64
 		for _, d := range watch {
-			best = max(best, LargestNewFile(d, started, 3))
+			b, t := newFiles(d, started, 3)
+			best, all = max(best, b), all+t
+		}
+		if all != had {
+			had, moved = all, time.Now()
 		}
 		if size <= 0 {
 			return
@@ -602,6 +651,17 @@ func RunInstaller(ctx context.Context, spec InstallerSpec, onProgress func(Insta
 	if timeout <= 0 {
 		timeout = 10 * time.Minute
 	}
+	// more is how much longer it may run once timeout is up: 0 when it got
+	// nothing done for installIdle. Codex's installer alone spends 5 minutes on
+	// its first address before it starts over at GitHub: a slow network never
+	// got through its 100 MB in 10 minutes, and stopping threw it all away.
+	more := func() time.Duration {
+		last := moved
+		if at := time.UnixMilli(spoke.Load()); at.After(last) {
+			last = at
+		}
+		return min(installIdle-time.Since(last), installLongest-time.Since(started))
+	}
 
 	stdout, err := cmd.StdoutPipe()
 	if err == nil {
@@ -622,6 +682,7 @@ func RunInstaller(ctx context.Context, spec InstallerSpec, onProgress func(Insta
 							n, rerr := s.r.Read(buf)
 							if n > 0 {
 								log.Write(s.name, string(buf[:n]))
+								spoke.Store(time.Now().UnixMilli())
 							}
 							if rerr != nil {
 								return
@@ -646,7 +707,13 @@ func RunInstaller(ctx context.Context, spec InstallerSpec, onProgress func(Insta
 					case <-poll.C:
 						tick()
 					case <-kill.C:
+						tick()
+						if d := more(); d > 0 {
+							kill.Reset(d)
+							continue
+						}
 						timedOut = true
+						timeout = time.Since(started)
 						killInstaller(cmd)
 					case <-ctx.Done():
 						killInstaller(cmd)
