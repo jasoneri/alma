@@ -221,10 +221,18 @@ func (a *App) outHdFar(s *artState, sel *hdcSel, ops *outOps) {
 		ops.read = func(ctx context.Context, path string) ([]byte, error) { return a.sideReadFile(ctx, sd, path) }
 		ops.page = func(path string) bool { return a.hdFarHas(s, sel) && a.artOpenAbsHTMLOn(cl, path) }
 		if ops.download != nil {
-			ops.download = func(f outFile) { a.webDownloadPath(sd, f.far) }
+			if webFileUI {
+				ops.download = func(f outFile) { a.webDownloadPath(sd, f.far) }
+			} else if ops.remoteDownload {
+				ops.download = func(f outFile) { a.sideDownloadPath(sd, f.far) }
+			}
 		}
 		ops.open = func(f outFile) { a.hdcOpenRemoteFile(sel, f.far, f.line) }
 	case sel.Remote:
+		if !webFileUI && ops.remoteDownload && ops.download != nil {
+			sd := a.hdcSideOf(s, sel, cl)
+			ops.download = func(f outFile) { a.sideDownloadPath(sd, f.far) }
+		}
 		ops.page = func(path string) bool { return a.artOpenAbsHTMLOn(cl, path) }
 		ops.open = func(f outFile) { a.hdcOpenRemoteFile(sel, f.far, f.line) }
 	default:

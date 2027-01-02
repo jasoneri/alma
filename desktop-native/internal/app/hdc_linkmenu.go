@@ -123,6 +123,7 @@ func (a *App) hdcFileMenuItems(abs string, line, col int) []ui.LinkMenuItem {
 				items = append(items, ui.LinkMenuItem{Label: i18n.T("chat.endResource.openInApp", "Open in default app"), Run: run(func() { _ = a.sideOpenPath(a.hdcSide(), abs) })})
 			}
 			items = append(items, ui.LinkMenuItem{Label: fileRevealLabel(), Run: run(func() { a.sideReveal(a.hdcSide(), abs) })})
+			items = append(items, ui.LinkMenuItem{Label: webDownloadLabel(), Run: run(func() { a.sideDownloadPath(a.hdcSideFor(sel), abs) })})
 		}
 		return append(items,
 			ui.LinkMenuItem{},

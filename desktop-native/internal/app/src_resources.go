@@ -755,6 +755,11 @@ func (a *App) srcOutputRow(c *ui.Context, p *theme.Palette, key string, r *srcOu
 					a.webDownloadPath(a.rcSide(), r.Path)
 					done()
 				}
+			} else if !a.rcRemote() && a.artWorkspaceIsRemote(a.artS()) {
+				if a.artCanRemoteDownload(a.artS()) && srcMenuAction(c, p, "download", apIDownload, webDownloadLabel()) {
+					a.artDownloadFile(a.artS(), r.Path)
+					done()
+				}
 			} else {
 				if srcMenuAction(c, p, "open", srcIcAppWindow, mzT("openDefault", "Open with default app")) {
 					srcOpenPath(a, r.Path)
@@ -765,6 +770,12 @@ func (a *App) srcOutputRow(c *ui.Context, p *theme.Palette, key string, r *srcOu
 						a.rcReveal(r.Path)
 					}
 					done()
+				}
+				if a.rcCanDownload() {
+					if srcMenuAction(c, p, "download", apIDownload, webDownloadLabel()) {
+						a.sideDownloadPath(a.rcSide(), r.Path)
+						done()
+					}
 				}
 			}
 			if srcMenuAction(c, p, "copy", srcIcCopy, mzT("copyPath", "Copy path")) {

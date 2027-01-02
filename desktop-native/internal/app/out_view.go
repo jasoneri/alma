@@ -206,6 +206,15 @@ func (a *App) outViewer(c *ui.Context, p *theme.Palette, st *outPanelSt, ops out
 				if ops.download != nil && f.place() != "" && ghost.build(c.Key("download"), p, apIDownload, webDownloadLabel()).Clicked() {
 					ops.download(f)
 				}
+			case ops.remoteDownload:
+				if ops.download != nil && outDownloadTarget(f, ops) != "" && ghost.build(c.Key("download"), p, apIDownload, webDownloadLabel()).Clicked() {
+					ops.download(f)
+				}
+				if ops.reveal != nil && f.place() != "" {
+					if ghost.build(c.Key("reveal"), p, artFIFolderOpen, artRevealLabel()).Clicked() {
+						ops.reveal(f)
+					}
+				}
 			case here:
 				if ghost.build(c.Key("editor"), p, artFICode, i18n.T("herdr.chat.openInEditor", "Open in editor")).Clicked() {
 					a.outEditor(f)

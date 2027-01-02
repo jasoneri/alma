@@ -286,6 +286,11 @@ func (a *App) hdcReplyFile(c *ui.Context, p *theme.Palette, ps *hdcPaneSt, sel *
 				if mn.Item(revealLabel).Chosen() {
 					reveal()
 				}
+				if sd := a.hdcSideFor(sel); far || sd.remote {
+					if mn.Item(webDownloadLabel()).Chosen() {
+						a.sideDownloadPath(sd, abs)
+					}
+				}
 			}
 			mn.Separator()
 			if mn.Item(i18n.T("chat.endResource.copyPath", "Copy path")).Chosen() {

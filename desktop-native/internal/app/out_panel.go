@@ -336,9 +336,11 @@ func (st *outPanelSt) threadCache(threadID string) *outCache {
 
 // outOps is what the panel can do with a file.
 type outOps struct {
-	attach   func(f outFile) // nil when there is no composer to attach to
-	reveal   func(f outFile) // nil when files are not on this computer
-	download func(f outFile) // browser download when webFileUI is active
+	attach         func(f outFile) // nil when there is no composer to attach to
+	reveal         func(f outFile) // nil when files are not on this computer
+	download       func(f outFile) // browser download when webFileUI is active; native Save As when remoteDownload
+	remoteDownload bool            // desktop-native download from another computer
+	sshRemote      bool            // SSH remote workspace whose files do not live on this computer's disk
 
 	// For a chat whose files are on another computer (outFile.far): read
 	// gives one's bytes, nil when there is no way there; page shows an HTML
@@ -350,6 +352,19 @@ type outOps struct {
 	// computer has yet to say which of the files are there.
 	picture func(f outFile) ui.ImageSource
 	asking  func() bool
+}
+
+// outDownloadTarget is the path to download for f: f.place() when known,
+// falling back to f.path on an SSH remote workspace whose files are absent
+// from this computer's local disk.
+func outDownloadTarget(f outFile, ops outOps) string {
+	if p := f.place(); p != "" {
+		return p
+	}
+	if ops.sshRemote {
+		return f.path
+	}
+	return ""
 }
 
 // outPanel draws the panel's contents, filling the box it is given: one
@@ -644,16 +659,16 @@ func (a *App) outFileRow(c *ui.Context, p *theme.Palette, st *outPanelSt, f outF
 			if outViewKind(f.path) != outViewNone && m.Item(i18n.T("artifactsUi.preview", "Preview")).Chosen() {
 				a.outOpen(st, f, ops)
 			}
-			if !webFileUI && f.abs != "" && m.Item(i18n.T("herdr.chat.openInEditor", "Open in editor")).Chosen() {
+			if !webFileUI && !ops.remoteDownload && f.abs != "" && m.Item(i18n.T("herdr.chat.openInEditor", "Open in editor")).Chosen() {
 				a.outEditor(f)
 			}
 			if ops.attach != nil && m.Item(i18n.T("outputs.attach", "Attach")).Chosen() {
 				ops.attach(f)
 			}
-			if webFileUI && ops.download != nil && f.place() != "" && m.Item(webDownloadLabel()).Chosen() {
+			if (webFileUI || ops.remoteDownload) && ops.download != nil && outDownloadTarget(f, ops) != "" && m.Item(webDownloadLabel()).Chosen() {
 				ops.download(f)
 			}
-			if !webFileUI && ops.reveal != nil && f.abs != "" && m.Item(artRevealLabel()).Chosen() {
+			if !webFileUI && ops.reveal != nil && f.place() != "" && m.Item(artRevealLabel()).Chosen() {
 				ops.reveal(f)
 			}
 		})
@@ -690,11 +705,11 @@ func (a *App) outFileRow(c *ui.Context, p *theme.Palette, st *outPanelSt, f outF
 		if ops.attach != nil && ghost.build(c.Key("attach"), p, artFIPaperclip, i18n.T("outputs.attach", "Attach")).Clicked() {
 			ops.attach(f)
 		}
-		if webFileUI && ops.download != nil && f.place() != "" {
+		if (webFileUI || ops.remoteDownload) && ops.download != nil && outDownloadTarget(f, ops) != "" {
 			if ghost.build(c.Key("download"), p, apIDownload, webDownloadLabel()).Clicked() {
 				ops.download(f)
 			}
-		} else if !webFileUI && f.abs != "" && ghost.build(c.Key("open"), p, artFICode, i18n.T("herdr.chat.openInEditor", "Open in editor")).Clicked() {
+		} else if !webFileUI && !ops.remoteDownload && f.abs != "" && ghost.build(c.Key("open"), p, artFICode, i18n.T("herdr.chat.openInEditor", "Open in editor")).Clicked() {
 			a.outEditor(f)
 		}
 	})
@@ -1409,11 +1424,25 @@ func (a *App) artOutputsTab(c *ui.Context, p *theme.Palette, s *artState) {
 	ui.Column(c.Key("art-outputs")).Grow(1).FillWidth().MinHeight(0).Children(func() {
 		ops := outOps{
 			attach:   func(f outFile) { a.artMentionPath(s, f.rel) },
-			reveal:   func(f outFile) { a.sideReveal(a.artSide(s), f.abs) },
 			download: func(f outFile) { a.webDownloadArtFile(s, f.place()) },
 			read:     outReadWith(a.client),
 			page:     a.artOpenAbsHTML,
 			open:     func(f outFile) { a.artOpenChatFile(f.far) },
+		}
+		if a.artCanReveal(s) {
+			ops.reveal = func(f outFile) { a.sideReveal(a.artSide(s), f.place()) }
+		}
+		if a.artCanRemoteDownload(s) {
+			sshRemote := !a.rcRemote() && a.artWorkspaceIsRemote(s)
+			ops.remoteDownload = true
+			ops.sshRemote = sshRemote
+			ops.download = func(f outFile) {
+				target := f.place()
+				if target == "" && sshRemote {
+					target = f.path
+				}
+				a.artDownloadFile(s, target)
+			}
 		}
 		if a.rcRemote() && !webFileUI && a.client != nil {
 			ops.pics(a, a.client, "")
@@ -1479,8 +1508,22 @@ func (a *App) artHdOutputsTab(c *ui.Context, p *theme.Palette, s *artState) {
 				d.text = outMention(d.text, f.rel)
 				d.caret, d.focus = len([]rune(d.text)), true
 			},
-			reveal:   func(f outFile) { a.sideReveal(a.artSide(s), f.abs) },
 			download: func(f outFile) { a.webDownloadArtFile(s, f.place()) },
+		}
+		if a.artCanReveal(s) {
+			ops.reveal = func(f outFile) { a.sideReveal(a.artSide(s), f.place()) }
+		}
+		if a.artCanRemoteDownload(s) || (!webFileUI && sel.far()) {
+			sshRemote := !a.rcRemote() && a.artWorkspaceIsRemote(s)
+			ops.remoteDownload = true
+			ops.sshRemote = sshRemote
+			ops.download = func(f outFile) {
+				target := f.place()
+				if target == "" && sshRemote {
+					target = f.path
+				}
+				a.artDownloadFile(s, target)
+			}
 		}
 		if sel != nil {
 			a.outHdFar(s, sel, &ops)
