@@ -867,6 +867,64 @@ func TestAttachArchiveAndRestart(t *testing.T) {
 	expectAt(t, must(again.Links(r.ctx, obj(t, `{"ref":"alma:lead1"}`))), map[string]any{"children.0.archived": true})
 }
 
+func TestAllOmitsDeletedAlmaChildren(t *testing.T) {
+	r := newRig(t)
+	r.f.threads["live"] = &fakeThread{title: "Live chat", state: "done", reply: strp("ok")}
+	r.f.threads["gone"] = &fakeThread{title: "Deleted lane", state: "done", reply: strp("bye")}
+	r.f.panes = append(r.f.panes, Pane{ID: "w1:p2", Agent: "codex", AgentStatus: "idle", TurnTitle: "Herdr task", Cwd: "/code/app"})
+	must(r.svc.StartLead(r.ctx, obj(t, `{"ref":"alma:lead1"}`)))
+	must(r.svc.Attach(r.ctx, obj(t, `{"lead":"alma:lead1","child":"alma:live"}`)))
+	must(r.svc.Attach(r.ctx, obj(t, `{"lead":"alma:lead1","child":"alma:gone"}`)))
+	must(r.svc.Attach(r.ctx, obj(t, `{"lead":"alma:lead1","child":"herdr:w1:p2"}`)))
+
+	before := r.svc.All(r.ctx)
+	if got := js(at(before, "leads.0.children")); got != `["alma:live","alma:gone","herdr:w1:p2"]` {
+		t.Fatalf("before delete children: %s", got)
+	}
+	expectAt(t, before, map[string]any{"leads.0.counts.total": 3})
+
+	// Deleting the underlying Alma thread removes it from /api/lead/all while
+	// keeping live Alma and herdr children, and preserving title following.
+	delete(r.f.threads, "gone")
+	r.f.threads["live"].title = "Renamed live"
+	after := r.svc.All(r.ctx)
+	if got := js(at(after, "leads.0.children")); got != `["alma:live","herdr:w1:p2"]` {
+		t.Fatalf("after delete children: %s", got)
+	}
+	expectAt(t, after, map[string]any{
+		"leads.0.counts.total":       2,
+		"leads.0.childItems.0.ref":   "alma:live",
+		"leads.0.childItems.0.title": "Renamed live",
+		"leads.0.childItems.1.ref":   "herdr:w1:p2",
+		"leads.0.childItems.1.kind":  "herdr",
+	})
+	if got := js(at(after, "childThreads")); got != `["live","gone"]` {
+		t.Fatalf("childThreads (postmortem 627): %s", got)
+	}
+
+	// An inactive lead whose only non-archived child was deleted is omitted.
+	r.f.threads["lead2"] = &fakeThread{title: "Idle lead", state: "idle"}
+	r.f.threads["gone2"] = &fakeThread{title: "Deleted only child", state: "done", reply: strp("bye")}
+	must(r.svc.Attach(r.ctx, obj(t, `{"lead":"alma:lead2","child":"alma:gone2"}`)))
+	delete(r.f.threads, "gone2")
+	afterIdle := r.svc.All(r.ctx)
+	if leads, _ := at(afterIdle, "leads").([]any); len(leads) != 1 || at(leads[0], "ref") != "alma:lead1" {
+		t.Fatalf("inactive lead with only deleted child still listed: %s", js(afterIdle))
+	}
+	if got := js(at(afterIdle, "childThreads")); got != `["live","gone","gone2"]` {
+		t.Fatalf("childThreads after idle lead: %s", got)
+	}
+
+	// An active lead stays listed with empty children once all children are gone or archived.
+	delete(r.f.threads, "live")
+	must(r.svc.Archive(r.ctx, obj(t, `{"lead":"alma:lead1","child":"#3"}`)))
+	emptyActive := r.svc.All(r.ctx)
+	if got := js(at(emptyActive, "leads.0.children")); got != `[]` {
+		t.Fatalf("active lead children: %s", got)
+	}
+	expectAt(t, emptyActive, map[string]any{"leads.0.ref": "alma:lead1", "leads.0.counts.total": 0})
+}
+
 func TestReadAndTargets(t *testing.T) {
 	r := newRig(t)
 	r.f.threads["lead1"].messages = []Message{{"user", "hi"}, {"assistant", "hello"}}

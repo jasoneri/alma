@@ -633,6 +633,44 @@ describe('LeadService', () => {
         expect((again.links({ ref: 'alma:lead1' }) as { children: { archived: boolean }[] }).children[0].archived).toBe(true);
     });
 
+    it('omits deleted Alma child threads from all() while keeping live children and childThreads', async () => {
+        const { f, svc } = make();
+        f.threads.set('live', { title: 'Live chat', projectId: null, cwd: null, state: 'done', reply: 'ok', messages: [] });
+        f.threads.set('gone', { title: 'Deleted lane', projectId: null, cwd: null, state: 'done', reply: 'bye', messages: [] });
+        f.panes.push({ pane_id: 'w1:p2', agent: 'codex', agent_status: 'idle', turn_title: 'Herdr task', cwd: '/code/app' });
+        svc.startLead({ ref: 'alma:lead1' });
+        await svc.attach({ lead: 'alma:lead1', child: 'alma:live' });
+        await svc.attach({ lead: 'alma:lead1', child: 'alma:gone' });
+        await svc.attach({ lead: 'alma:lead1', child: 'herdr:w1:p2' });
+        expect(svc.all().leads[0].children).toEqual(['alma:live', 'alma:gone', 'herdr:w1:p2']);
+
+        f.threads.delete('gone');
+        f.threads.get('live')!.title = 'Renamed live';
+        const after = svc.all();
+        expect(after.leads[0]).toMatchObject({
+            ref: 'alma:lead1',
+            counts: { total: 2 },
+            children: ['alma:live', 'herdr:w1:p2'],
+        });
+        expect(after.leads[0].childItems).toMatchObject([
+            { ref: 'alma:live', kind: 'alma', title: 'Renamed live' },
+            { ref: 'herdr:w1:p2', kind: 'herdr' },
+        ]);
+        expect(after.childThreads).toEqual(['live', 'gone']);
+
+        f.threads.set('lead2', { title: 'Idle lead', projectId: null, cwd: null, state: 'idle', reply: null, messages: [] });
+        f.threads.set('gone2', { title: 'Deleted only child', projectId: null, cwd: null, state: 'done', reply: 'bye', messages: [] });
+        await svc.attach({ lead: 'alma:lead2', child: 'alma:gone2' });
+        f.threads.delete('gone2');
+        const afterIdle = svc.all();
+        expect(afterIdle.leads.map(l => l.ref)).toEqual(['alma:lead1']);
+        expect(afterIdle.childThreads).toEqual(['live', 'gone', 'gone2']);
+
+        f.threads.delete('live');
+        svc.archive({ lead: 'alma:lead1', child: '#3' });
+        expect(svc.all().leads[0]).toMatchObject({ ref: 'alma:lead1', counts: { total: 0 }, children: [], childItems: [] });
+    });
+
     it('archives the chat itself with the lead panel, working or not, and brings it back (Discord: bastijr)', async () => {
         const { f, svc } = make();
         f.threads.set('busy', { title: 'Busy chat', projectId: null, cwd: null, state: 'working', reply: null, messages: [] });

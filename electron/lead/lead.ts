@@ -715,8 +715,19 @@ export class LeadService {
             .filter(l => l.active || l.children.some(c => !c.archived))
             .sort((a, b) => b.updatedAt - a.updatedAt)
             .map(l => {
-                const ordered = l.children.filter(c => !c.archived).sort((a, b) => a.n - b.n);
-                const states = ordered.map(c => this.live.get(c.ref)?.state ?? (c.lastState || 'idle'));
+                const ordered: { c: ChildRec; kind: 'alma' | 'herdr'; title: string }[] = [];
+                for (const c of l.children.filter(c => !c.archived).sort((a, b) => a.n - b.n)) {
+                    const p = parseRef(c.ref);
+                    const kind: 'alma' | 'herdr' = p?.kind ?? 'alma';
+                    if (p?.kind === 'alma') {
+                        const th = this.host.thread(p.threadId);
+                        if (!th) continue;
+                        ordered.push({ c, kind, title: th.title || c.title });
+                    } else {
+                        ordered.push({ c, kind, title: c.title });
+                    }
+                }
+                const states = ordered.map(({ c }) => this.live.get(c.ref)?.state ?? (c.lastState || 'idle'));
                 return {
                     ...this.info(l),
                     counts: {
@@ -726,23 +737,19 @@ export class LeadService {
                         done: states.filter(s => s === 'done' || s === 'idle').length,
                     },
                     // The threads' refs, oldest first: a sidebar files them under the lead.
-                    children: ordered.map(c => c.ref),
-                    childItems: ordered.map((c, i) => {
-                        const p = parseRef(c.ref);
-                        const kind = p?.kind ?? 'alma';
-                        const title = p?.kind === 'alma' ? this.host.thread(p.threadId)?.title || c.title : c.title;
-                        return {
-                            ref: c.ref,
-                            n: c.n,
-                            agent: c.agent,
-                            kind,
-                            title,
-                            state: states[i],
-                            open: openOf(c.ref, c.computer),
-                        };
-                    }),
+                    children: ordered.map(({ c }) => c.ref),
+                    childItems: ordered.map(({ c, kind, title }, i) => ({
+                        ref: c.ref,
+                        n: c.n,
+                        agent: c.agent,
+                        kind,
+                        title,
+                        state: states[i],
+                        open: openOf(c.ref, c.computer),
+                    })),
                 };
-            });
+            })
+            .filter(l => l.active || l.children.length > 0);
         // Every Alma chat some lead has as a thread, archived ones and those of
         // a lead not listed above included: a client keeps them out of its
         // unread list (postmortem 627).

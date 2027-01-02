@@ -1482,16 +1482,33 @@ func (s *Service) All(ctx context.Context) *jsonx.Object {
 		}
 	}
 	stableSort(ls, func(a, b *leadRec) bool { return a.Updated > b.Updated })
+	type liveChild struct {
+		c     *childRec
+		kind  string
+		title string
+	}
 	out := make([]any, 0, len(ls))
 	for _, l := range ls {
-		o := s.info(ctx, l)
-		var kids []*childRec
+		var kids []liveChild
 		total, working, needs, done := 0, 0, 0, 0
 		for _, c := range l.Children {
 			if c.Archived {
 				continue
 			}
-			kids = append(kids, c)
+			kind, title := "alma", c.Title
+			if p := ParseRef(c.Ref); p != nil {
+				kind = p.Kind
+				if p.Kind == "alma" {
+					th := s.host().Thread(ctx, p.ThreadID)
+					if th == nil {
+						continue
+					}
+					if th.Title != "" {
+						title = th.Title
+					}
+				}
+			}
+			kids = append(kids, liveChild{c: c, kind: kind, title: title})
 			total++
 			if s.phaseNow(c) == phaseCIFailed {
 				needs++
@@ -1506,6 +1523,10 @@ func (s *Service) All(ctx context.Context) *jsonx.Object {
 				done++
 			}
 		}
+		if !l.Active && len(kids) == 0 {
+			continue
+		}
+		o := s.info(ctx, l)
 		counts := jsonx.NewObject()
 		counts.Set("total", total)
 		counts.Set("working", working)
@@ -1513,21 +1534,18 @@ func (s *Service) All(ctx context.Context) *jsonx.Object {
 		counts.Set("done", done)
 		o.Set("counts", counts)
 		// The threads' refs, oldest first: a sidebar files them under the lead.
-		stableSort(kids, func(a, b *childRec) bool { return a.N < b.N })
+		stableSort(kids, func(a, b liveChild) bool { return a.c.N < b.c.N })
 		refs := make([]any, len(kids))
 		items := make([]any, len(kids))
-		for i, c := range kids {
+		for i, k := range kids {
+			c := k.c
 			refs[i] = c.Ref
-			kind := "alma"
-			if p := ParseRef(c.Ref); p != nil {
-				kind = p.Kind
-			}
 			it := jsonx.NewObject()
 			it.Set("ref", c.Ref)
 			it.Set("n", c.N)
 			it.Set("agent", c.Agent)
-			it.Set("kind", kind)
-			it.Set("title", s.followTitle(ctx, c.Ref, c.Title))
+			it.Set("kind", k.kind)
+			it.Set("title", k.title)
 			it.Set("state", s.stateOr(c, "idle"))
 			if ph := s.phaseNow(c); ph != "" {
 				it.Set("phase", ph)
