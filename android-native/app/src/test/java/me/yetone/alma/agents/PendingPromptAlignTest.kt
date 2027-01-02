@@ -210,6 +210,12 @@ conversation with Alma. How should the real app work?  counts.
         assertEquals(listOf("Answer question (⇧←)"), p.options.map { it.label })
         assertEquals(listOf(listOf("shift+left")), p.options[0].keys)
         assertEquals("⇧← to answer", p.hints)
+        // Asked while it works on: the card stays up for it.
+        assertTrue(p.isCodexQueuedPrompt)
+        assertTrue(PendingPrompt.codexQuestionWaits(single))
+        assertFalse(PendingPrompt.codexQuestionWaits("• Working on deployment…\n\n› \n  ? for shortcuts"))
+        assertEquals("Answer question", PendingPrompt.shownLabel(p.options[0].label))
+        assertEquals("Ship it", PendingPrompt.shownLabel("Ship it"))
 
         // A numbered list in Codex's reply above the collapsed indicator must
         // not be mistaken for the prompt.

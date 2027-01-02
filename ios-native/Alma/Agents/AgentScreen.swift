@@ -1240,6 +1240,13 @@ struct PendingPrompt: Equatable, Sendable {
         return !codex || codexPanelAsks(plain, prompt)
     }
 
+    /// Whether the screen shows a question Codex asked while it works on,
+    /// opened or folded under its input box. Mirrors desktop-native's
+    /// herdr.CodexQuestionWaits.
+    static func codexQuestionWaits(_ plain: String) -> Bool {
+        codexAsksInQueue(blankHcNotes(plain.components(separatedBy: "\n")))
+    }
+
     private static func isRule(_ t: String) -> Bool { t.count >= 3 && t.allSatisfy { "─━═".contains($0) } }
 
     /// Whether a row (`raw`, and `line` frame-trimmed) goes on with the
@@ -3862,8 +3869,9 @@ extension PendingPrompt {
         switch s {
         case "1 question waiting": return String(localized: "1 question waiting")
         case "Type something": return String(localized: "Type something")
-        case "Answer question (⇧←)": return String(localized: "Answer question (⇧←)")
-        case "Answer questions (⇧←)": return String(localized: "Answer questions (⇧←)")
+        // Codex's key for it says nothing on a phone.
+        case "Answer question (⇧←)": return String(localized: "Answer question")
+        case "Answer questions (⇧←)": return String(localized: "Answer questions")
         default: break
         }
         if let m = s.wholeMatch(of: /(\d+) questions waiting/) { return String(localized: "\(String(m.1)) questions waiting") }

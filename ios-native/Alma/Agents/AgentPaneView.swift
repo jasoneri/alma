@@ -1155,6 +1155,10 @@ private struct AgentChatView: View {
     /// dialogs ("Teach auto mode about your environment?"). They leave the
     /// pane idle or working, so the card never came up.
     @State private var screenAsks = false
+    /// Codex's screen shows a question it asked while it works on
+    /// (PendingPrompt.codexQuestionWaits). As the desktop's
+    /// hdcPaneSt.codexWaits.
+    @State private var codexWaits = false
     /// agy, blocked, shows its input box: herdr's own screen rules call idle
     /// agy blocked when its answer ends in a numbered list, and nothing waits
     /// (X: @Orz_C). desktop-native's hdcPaneSt.boxShows.
@@ -1832,7 +1836,8 @@ private struct AgentChatView: View {
                         AgentSnoozeRecoveryBar(pane: pane, agents: agents, chat: model)
                             .transition(.floatUp)
                     } else if asking && answered == nil && askRead {
-                        AgentPromptBanner(agents: agents, pane: pane, pending: pendingCalls, firstScreen: askScreen, notSent: notSent) { prompt in
+                        AgentPromptBanner(agents: agents, pane: pane, pending: pendingCalls, firstScreen: askScreen, notSent: notSent,
+                                          stop: stopUnderQuestion, stopping: stopping) { prompt in
                             notSent = nil
                             withAnimation(Motion.snappy) { answered = prompt }
                         } onNotSent: { reason in
@@ -2502,6 +2507,10 @@ private struct AgentChatView: View {
         if pane.blockedKind == "usage_limit" || pane.blockedKind == "disconnected" {
             return false
         }
+        // Codex asks and works on: its question stays up for as long as its
+        // screen shows it, whatever the pane's status and the chat say. The
+        // card went away while the terminal still asked (X: @Puremilk_chun).
+        if codexWaits { return true }
         // Blocked with a dialog on its screen: the question is up, whatever
         // the chat says (alma-releases#963).
         return pane.agentStatus == .blocked && (refused || screenAsks)
@@ -2516,6 +2525,7 @@ private struct AgentChatView: View {
             // Blocked while its input box is up: an Alma on the computer
             // from before the agy fix judged it (PendingPrompt.inputBoxShows).
             screenAsks = false
+            codexWaits = false
             while !Task.isCancelled {
                 if let screen = try? await agents.screen(pane, ansi: false) {
                     guard !Task.isCancelled else { return }
@@ -2538,6 +2548,7 @@ private struct AgentChatView: View {
         // message, read as at work.
         guard pane.agent?.isEmpty == false else {
             screenAsks = false
+            codexWaits = false
             return
         }
         while !Task.isCancelled {
@@ -2545,6 +2556,8 @@ private struct AgentChatView: View {
                 guard !Task.isCancelled else { return }
                 let next = PendingPrompt.screenAsks(screen, codex: pane.agent == "codex")
                 if next != screenAsks { screenAsks = next }
+                let waits = next && pane.agent == "codex" && PendingPrompt.codexQuestionWaits(screen)
+                if waits != codexWaits { codexWaits = waits }
             }
             try? await Task.sleep(for: .milliseconds(1500))
         }
@@ -2627,6 +2640,13 @@ private struct AgentChatView: View {
     }
 
     private var showsWorking: Bool { pane.agentStatus == .working || statusLine?.live == true }
+
+    /// The question card's Stop, while the agent works on under it. Apart
+    /// from the body: in there the compiler gave up on the expression.
+    private var stopUnderQuestion: (() -> Void)? {
+        guard showsWorking || HerdrChatItem.busy(model.items + model.sending) else { return nil }
+        return { stop() }
+    }
     /// The last turn is still going.
     private var turnWorking: Bool { showsWorking || pane.agentStatus == .blocked }
 
@@ -3972,8 +3992,14 @@ private struct AgentPromptBanner: View {
     var onNotSent: (String?) -> Void = { _ in }
     /// "Chat about this" was chosen: the composer takes over.
     var onChat: () -> Void = {}
+    /// Stops the agent, while it works on under its question: the working
+    /// bar with its Stop isn't up then.
+    var stop: (() -> Void)?
+    /// Stop was pressed and the agent hasn't stopped yet.
+    var stopping = false
 
     init(agents: AgentsModel, pane: HerdrPane, pending: [HerdrToolCall] = [], firstScreen: String? = nil, notSent: String? = nil,
+         stop: (() -> Void)? = nil, stopping: Bool = false,
          onAnswer: @escaping (PendingPrompt) -> Void = { _ in }, onNotSent: @escaping (String?) -> Void = { _ in },
          onChat: @escaping () -> Void = {}) {
         self.agents = agents
@@ -3983,6 +4009,8 @@ private struct AgentPromptBanner: View {
         self.onAnswer = onAnswer
         self.onNotSent = onNotSent
         self.onChat = onChat
+        self.stop = stop
+        self.stopping = stopping
         // The screen read before the card came in: it opens on the question.
         if let firstScreen {
             let plain = ANSIText.strip(firstScreen)
@@ -4036,6 +4064,23 @@ private struct AgentPromptBanner: View {
                     }
                 }
                 Spacer(minLength: 0)
+                // Codex asks and works on: its question is folded, and Stop
+                // is here.
+                if let stop, prompt?.isCodexQueuedPrompt == true {
+                    Button(action: stop) {
+                        Image(systemName: "stop.fill")
+                            .font(.footnote.weight(.semibold))
+                            .opacity(stopping ? 0 : 1)
+                            .overlay { if stopping { ProgressView().controlSize(.small) } }
+                            .frame(width: 30, height: 30)
+                            .background(Theme.Text.primary.opacity(0.08), in: Circle())
+                    }
+                    .buttonStyle(.pressable)
+                    .foregroundStyle(Theme.Text.secondary)
+                    .disabled(stopping)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Stop")
+                }
                 if let prompt, prompt.cancel {
                     Button { dismiss(prompt) } label: {
                         Image(systemName: "xmark")

@@ -1483,6 +1483,11 @@ data class PendingPrompt(
             return p != null && (!codex || CodexPanel.asks(plain, p))
         }
 
+        /** Whether the screen shows a question Codex asked while it works on,
+         *  opened or folded under its input box. Mirrors desktop-native's
+         *  herdr.CodexQuestionWaits. */
+        fun codexQuestionWaits(plain: String) = codexAsksInQueue(blankHcNotes(plain.split("\n")))
+
         private fun isRule(t: String) = codePointLen(t) >= 3 && allIn(t, "─━═")
 
         /** Whether a row (`raw`, and `line` frame-trimmed) goes on with the
@@ -1585,6 +1590,10 @@ data class PendingPrompt(
             val (tag, place) = shownPlaceRe.matchEntire(header)?.destructured ?: return header
             return tag + L10n.tr(place)
         }
+
+        /** A choice's words: Codex's key for its folded question says nothing
+         *  on a phone. */
+        fun shownLabel(label: String): String = label.removeSuffix(" (⇧←)")
 
         /** Whether Codex asks the user something in the input box's place or
          *  over it: a question that waits collapsed, or an open one. */

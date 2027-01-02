@@ -718,8 +718,8 @@
 "Question %@/%@" = "第 %@/%@ 題";
 "1 question waiting" = "有 1 個問題等你回答";
 "%@ questions waiting" = "有 %@ 個問題等你回答";
-"Answer question (⇧←)" = "回答問題（⇧←）";
-"Answer questions (⇧←)" = "回答問題（⇧←）";
+"Answer question" = "回答問題";
+"Answer questions" = "回答問題";
 "Next: %@" = "下一題：%@";
 "Waiting for your OK" = "等待你確認";
 "Waiting…" = "等待中…";

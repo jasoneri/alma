@@ -1790,6 +1790,8 @@ final class OmpApprovalTests: XCTestCase {
         XCTAssertEqual(PendingPrompt.shownWords("Mode · Question 1/2"), "Mode · " + String(localized: "Question \("1")/\("2")"))
         XCTAssertEqual(PendingPrompt.shownWords("12 questions waiting"), String(localized: "\("12") questions waiting"))
         XCTAssertEqual(PendingPrompt.shownWords("Question 1/2 is hard"), "Question 1/2 is hard")
+        XCTAssertEqual(PendingPrompt.shownWords("Answer question (⇧←)"), String(localized: "Answer question"))
+        XCTAssertEqual(PendingPrompt.shownWords("Answer questions (⇧←)"), String(localized: "Answer questions"))
         XCTAssertEqual(PendingPrompt.shownDetail("• Option A"), "• Option A")
     }
 
@@ -1812,6 +1814,10 @@ final class OmpApprovalTests: XCTestCase {
         XCTAssertEqual(p.options.map(\.label), ["Answer question (⇧←)"])
         XCTAssertEqual(p.keys(of: "1"), [["shift+left"]])
         XCTAssertEqual(p.hints, "⇧← to answer")
+        // Asked while it works on: the card stays up for it.
+        XCTAssertTrue(p.isCodexQueuedPrompt)
+        XCTAssertTrue(PendingPrompt.codexQuestionWaits(single))
+        XCTAssertFalse(PendingPrompt.codexQuestionWaits("• Working on deployment…\n\n› \n  ? for shortcuts"))
 
         // A numbered list in Codex's reply above the collapsed indicator must
         // not be mistaken for the prompt.

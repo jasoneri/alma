@@ -1231,6 +1231,10 @@ private fun AgentChatView(
      *  pane idle or working, so the banner never came up. As the desktop's
      *  hdcScreenAskEffect. */
     var screenAsks by remember(pane.id) { mutableStateOf(false) }
+    /** Codex's screen shows a question it asked while it works on
+     *  (PendingPrompt.codexQuestionWaits). As the desktop's
+     *  hdcPaneSt.codexWaits. */
+    var codexWaits by remember(pane.id) { mutableStateOf(false) }
     /** agy, blocked, shows its input box: herdr's own screen rules call idle
      *  agy blocked when its answer ends in a numbered list, and nothing
      *  waits (X: @Orz_C). As the desktop's hdcPaneSt.boxShows. */
@@ -1245,6 +1249,7 @@ private fun AgentChatView(
             // Blocked while its input box is up: an Alma on the computer
             // from before the agy fix judged it (PendingPrompt.inputBoxShows).
             screenAsks = false
+            codexWaits = false
             while (true) {
                 val screen = try { agents.screen(pane, ansi = false) } catch (e: CancellationException) { throw e } catch (_: Throwable) { null }
                 if (screen != null) {
@@ -1264,11 +1269,16 @@ private fun AgentChatView(
         // message, read as at work.
         if (pane.agent.isNullOrEmpty()) {
             screenAsks = false
+            codexWaits = false
             return@LaunchedEffect
         }
         while (true) {
             val screen = try { agents.screen(pane, ansi = false) } catch (e: CancellationException) { throw e } catch (_: Throwable) { null }
-            if (screen != null) screenAsks = PendingPrompt.screenAsks(screen, codex = pane.agent == "codex")
+            if (screen != null) {
+                val codex = pane.agent == "codex"
+                screenAsks = PendingPrompt.screenAsks(screen, codex = codex)
+                codexWaits = screenAsks && codex && PendingPrompt.codexQuestionWaits(screen)
+            }
             delay(1500)
         }
     }
@@ -1425,9 +1435,13 @@ private fun AgentChatView(
     val healthBlocked = pane.blockedKind == "usage_limit" || pane.blockedKind == "disconnected"
     val showsSnoozeRecovery = !showsRestart && (pane.usageLimit != null || pane.isSnoozed())
     val showsBanner = !showsRestart && !healthBlocked && !showsSnoozeRecovery && answered == null &&
+        // Codex asks and works on: its question stays up for as long as its
+        // screen shows it, whatever the pane's status and the chat say. The
+        // card went away while the terminal still asked (X: @Puremilk_chun).
+        (codexWaits ||
         // Blocked with a dialog on its screen: the question is up, whatever
         // the chat says (alma-releases#963).
-        (pane.agentStatus == AgentStatus.Blocked && (refused || screenAsks) || (pane.agentStatus == AgentStatus.Blocked && !boxShows || asksPerson || screenAsks) && !chatBusy)
+        pane.agentStatus == AgentStatus.Blocked && (refused || screenAsks) || (pane.agentStatus == AgentStatus.Blocked && !boxShows || asksPerson || screenAsks) && !chatBusy)
     val showsTray = !showsRestart && !showsBanner && !showsSnoozeRecovery &&
         (showsWorking || subagents.isNotEmpty() || pane.agentStatus == AgentStatus.Blocked && chatBusy)
     val showsStop = showsTray && showsWorking
@@ -1675,6 +1689,8 @@ private fun AgentChatView(
                         answered = null
                     },
                     onChat = { composerFocus += 1 },
+                    stop = if (showsWorking || chatBusy) ({ stop() }) else null,
+                    stopping = stopping,
                     pageScope = pageScope,
                     optionKey = optionKey,
                     ceiling = top + 12.dp,
@@ -3059,6 +3075,11 @@ internal fun AgentPromptBanner(
     onNotSent: (String?) -> Unit = {},
     /** "Chat about this" was chosen: the composer takes over. */
     onChat: () -> Unit = {},
+    /** Stops the agent, while it works on under its question: the working
+     *  bar with its Stop isn't up then. */
+    stop: (() -> Unit)? = null,
+    /** Stop was pressed and the agent hasn't stopped yet. */
+    stopping: Boolean = false,
     /** Outlives the banner, which goes as soon as a choice is made. */
     pageScope: kotlinx.coroutines.CoroutineScope = rememberCoroutineScope(),
     /** Set while shown: picks an option by its number (⌘1–⌘3). */
@@ -3487,6 +3508,17 @@ internal fun AgentPromptBanner(
                 if (prompt == null && misses >= 2) T("Reconnecting…", IosFont.caption, Theme.Text.secondary)
             }
             val shown = prompt
+            // Codex asks and works on: its question is folded, and Stop is
+            // here.
+            if (stop != null && shown?.isCodexQueuedPrompt == true) {
+                val word = L10n.tr("Stop")
+                Box(
+                    Modifier.size(30.dp).clip(CircleShape).background(Theme.Text.primary.copy(alpha = 0.08f))
+                        .pressable(enabled = !stopping) { stop() }
+                        .semantics { contentDescription = word },
+                    contentAlignment = Alignment.Center,
+                ) { if (stopping) Spinner(SpinnerSize.small, Sys.secondaryLabel) else Sym("stop.fill", IosFont.footnote.semibold, Theme.Text.secondary) }
+            }
             AnimatedVisibility(
                 shown?.cancel == true,
                 enter = fadeIn(tween(200, easing = Motion.enter)) + scaleIn(tween(200, easing = Motion.enter), initialScale = 0.9f),
@@ -3643,7 +3675,7 @@ internal fun AgentPromptBanner(
                                     )
                                 } else {
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        T(option.label, IosFont.subheadline, Theme.Text.primary, align = TextAlign.Start)
+                                        T(PendingPrompt.shownLabel(option.label), IosFont.subheadline, Theme.Text.primary, align = TextAlign.Start)
                                         option.detail?.let { detail ->
                                             T(detail, IosFont.caption, Theme.Text.secondary, maxLines = 4, overflow = TextOverflow.Ellipsis, align = TextAlign.Start)
                                         }
