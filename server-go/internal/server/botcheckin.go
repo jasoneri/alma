@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,12 +35,19 @@ func botCheckInWanted(b *bots.BotProfile) bool {
 // syncBotCheckIns gives every proactive bot its check-in routine and takes
 // it from the others.
 func (s *Server) syncBotCheckIns(ctx context.Context) {
-	if s.Cron == nil || s.Bots == nil || !s.Cron.Started() {
+	if s.Cron == nil || s.Bots == nil {
 		return
 	}
 	list, err := s.Bots.Registry.ListBots(ctx, true)
 	if err != nil {
 		return
+	}
+	if !s.Cron.Started() {
+		// It rests while there is no routine: a check-in is one.
+		wanted := slices.ContainsFunc(list, func(b bots.BotProfile) bool { return botCheckInWanted(&b) })
+		if !wanted || s.wakeCron(ctx) != nil || !s.Cron.Started() {
+			return
+		}
 	}
 	for i := range list {
 		b := &list[i]

@@ -183,15 +183,26 @@ func (s *Server) initBots(ths *threadshttp.Service, gen *toolgen.Service) {
 
 // addBotRoutines makes routines for a bot, as the clients do by hand: it does
 // them in its own chat, and says there what came of them.
-func (s *Server) addBotRoutines(_ context.Context, bot *bots.BotProfile, rs []bots.PositionRoutine, on func(i int) bool) error {
+func (s *Server) addBotRoutines(ctx context.Context, bot *bots.BotProfile, rs []bots.PositionRoutine, on func(i int) bool) error {
 	if s.Cron == nil || bot.IsDefault {
 		return errors.New("no routines here")
+	}
+	if err := s.wakeCron(ctx); err != nil {
+		return err
 	}
 	jobs := make([]cron.NewRoutine, len(rs))
 	for i, r := range rs {
 		jobs[i] = cron.NewRoutine{Name: r.Title, Schedule: r.Schedule, Prompt: r.Task, Enabled: on(i)}
 	}
 	return s.Cron.AddBotRoutines(bot.ID, jobs)
+}
+
+// wakeCron starts the scheduler, as a POST to /api/cron/jobs does: on a
+// computer with no routine yet it rests until the first one.
+func (s *Server) wakeCron(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	return s.lazyRoute(ctx, cron.Group)
 }
 
 // planBotRoutines is what a bot could look after by itself, by its own word.
