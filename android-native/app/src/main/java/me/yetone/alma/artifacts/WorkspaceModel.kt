@@ -37,6 +37,7 @@ class WorkspaceModel(threadId: String, private val app: AppModel, private val pa
     override var workspaceMissing by mutableStateOf(false)
         private set
 
+    private val unread = UnreadFolders()
     var files: List<FileNode> by mutableStateOf(emptyList())
         private set
     var filesLoaded by mutableStateOf(false)
@@ -177,6 +178,7 @@ class WorkspaceModel(threadId: String, private val app: AppModel, private val pa
         files = emptyList()
         filesLoaded = false
         filesError = null
+        unread.reset()
         workspaceMissing = workspaceId == null
         terminals = emptyList()
         terminalsLoaded = false
@@ -273,6 +275,7 @@ class WorkspaceModel(threadId: String, private val app: AppModel, private val pa
         try {
             files = api.workspaceFiles(id, showHidden)
             filesError = null
+            unread.refresh()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -293,11 +296,32 @@ class WorkspaceModel(threadId: String, private val app: AppModel, private val pa
         changesLoaded = true
     }
 
-    fun node(path: String): FileNode? = FileNode.find(path, files)
+    fun node(path: String): FileNode? = unread.node(path, files)
 
-    fun children(path: String?): List<FileNode> {
-        if (path.isNullOrEmpty()) return files
-        return node(path)?.children ?: emptyList()
+    fun children(path: String?): List<FileNode> =
+        if (path.isNullOrEmpty()) files else unread.children(path, files)
+
+    /** Whether [folder]'s entries (or its error) are here to show. */
+    fun folderLoaded(folder: String?): Boolean = filesLoaded && unread.isLoaded(folder.orEmpty(), files)
+
+    fun folderError(folder: String?): String? = filesError ?: unread.error(folder.orEmpty(), files)
+
+    /** Bumped when a folder that was read on its own should be read again. */
+    val folderGeneration: Int get() = unread.generation
+
+    /** Reads [folder] if the tree says it isn't in there. */
+    suspend fun loadFolder(folder: String) {
+        val id = workspaceId ?: return
+        if (!filesLoaded) return
+        unread.load(folder, files) {
+            val api = this.api ?: throw ApiError(0, "Not connected to your computer.")
+            api.workspaceFolder(id, folder, showHidden)
+        }
+    }
+
+    /** Try Again on [folder]'s page. */
+    suspend fun retryFolder(folder: String?) {
+        if (filesError != null || folder.isNullOrEmpty()) loadFiles() else unread.retry(folder)
     }
 
     // MARK: - Live updates
@@ -350,7 +374,7 @@ class WorkspaceModel(threadId: String, private val app: AppModel, private val pa
      */
     fun cacheVersion(path: String): String? {
         if (fileVersions[path] != null) return null
-        val node = FileNode.find(path, files) ?: return null
+        val node = node(path) ?: return null
         if (node.isDirectory) return null
         val size = node.size ?: return null
         val modified = node.modifiedAt ?: return null
@@ -374,13 +398,17 @@ class WorkspaceModel(threadId: String, private val app: AppModel, private val pa
     private fun handle(event: SocketEvent) {
         when (event) {
             is SocketEvent.Tree -> {
-                files = event.files
+                if (files != event.files) {
+                    files = event.files
+                    unread.changed("", app.scope)
+                }
                 filesLoaded = true
                 filesError = null
             }
             is SocketEvent.Changed -> {
                 val p = event.path
                 fileVersions = fileVersions + (p to ((fileVersions[p] ?: 0) + 1))
+                unread.changed(p, app.scope)
             }
         }
     }

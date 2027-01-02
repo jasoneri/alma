@@ -37,8 +37,11 @@ describe('buildFileTree', () => {
             const tree = await buildFileTree(root, '', { maxEntries: 6 });
             expect(tree.map(n => n.name)).toEqual(['a', 'b', 'c', 'top.txt']);
             expect(tree[0].children).toHaveLength(2);
+            // The folders it did not read to the end say so (#1862).
+            expect(tree.map(n => !!n.partial)).toEqual([true, true, true, false]);
 
             const full = await buildFileTree(root);
+            expect(full.some(n => 'partial' in n)).toBe(false);
             expect(full[0].children).toHaveLength(10);
             expect(full[2].children?.map(n => n.path)).toEqual(['c/last.txt']);
         } finally {
@@ -77,6 +80,7 @@ describe('buildFileTree', () => {
             const src = await buildFileTree(root, 'src', { maxDepth: 1 });
             expect(src.map(n => n.path)).toEqual(['src/lib', 'src/main.ts']);
             expect(src[0].children).toEqual([]);
+            expect(src[0].partial).toBe(true);
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }

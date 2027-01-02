@@ -4661,6 +4661,7 @@
         "collapseAll": "Thu gọn tất cả thư mục",
         "expandAll": "Mở rộng tất cả thư mục",
         "resultLimit": "Đang hiển thị {{count}} kết quả đầu tiên. Tinh chỉnh tìm kiếm để thu hẹp kết quả.",
+        "filterUnread": "Dự án này rất lớn. Các thư mục bạn chưa mở sẽ không được tìm kiếm.",
         "collapse": "Thu gọn trình duyệt tệp"
     },
     "projectCard": {

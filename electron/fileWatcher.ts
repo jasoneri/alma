@@ -20,6 +20,9 @@ export interface FileTreeNode {
     path: string; // Relative to workspace root
     type: 'file' | 'directory';
     children?: FileTreeNode[];
+    /** The walk stopped (entries, time or depth) before this folder was read
+     *  to its end: a client reads it with `?dir=` as it opens (#1862). */
+    partial?: boolean;
     size?: number;
     modifiedAt?: string;
 }
@@ -558,7 +561,7 @@ export async function buildFileTree(workspacePath: string, relativePath: string 
 
     const root: FileTreeNode[] = [];
     let left = maxEntries;
-    let level: { relativePath: string; nodes: FileTreeNode[] }[] = [{ relativePath, nodes: root }];
+    let level: { relativePath: string; nodes: FileTreeNode[]; node?: FileTreeNode }[] = [{ relativePath, nodes: root }];
     let levelsLeft = options.maxDepth ?? Infinity;
     let budgetExceeded = false;
     while (level.length > 0 && left > 0 && levelsLeft-- > 0) {
@@ -576,10 +579,15 @@ export async function buildFileTree(workspacePath: string, relativePath: string 
             } catch (err) {
                 // The root must exist; a subfolder that vanished or is unreadable is shown empty.
                 if (dir.nodes === root) throw err;
+                delete dir.node?.partial;
                 continue;
             }
+            let cut = false;
             for (const entry of entries) {
-                if (left <= 0) break;
+                if (left <= 0) {
+                    cut = true;
+                    break;
+                }
 
                 // Skip hidden files unless showHiddenFiles is enabled (before any stat/type checks).
                 if (!showHiddenFiles && entry.name.startsWith('.')) {
@@ -622,8 +630,9 @@ export async function buildFileTree(workspacePath: string, relativePath: string 
                 if (entry.isDirectory()) {
                     left--;
                     const children: FileTreeNode[] = [];
-                    dir.nodes.push({ name: entry.name, path: entryRelativePath, type: 'directory', children });
-                    next.push({ relativePath: entryRelativePath, nodes: children });
+                    const node: FileTreeNode = { name: entry.name, path: entryRelativePath, type: 'directory', children, partial: true };
+                    dir.nodes.push(node);
+                    next.push({ relativePath: entryRelativePath, nodes: children, node });
                 } else if (entry.isFile()) {
                     left--;
                     if (skipFileStat) {
@@ -652,6 +661,7 @@ export async function buildFileTree(workspacePath: string, relativePath: string 
                 }
                 return a.name.localeCompare(b.name);
             });
+            if (!cut) delete dir.node?.partial;
         }
         if (budgetExceeded) break;
         level = next;
@@ -682,6 +692,19 @@ export interface FileContentResult {
     tooLarge: boolean;
     /** True when only the leading slice of the file was read. */
     truncated: boolean;
+}
+
+/** One folder's entries, its subfolders unread (`?dir=`). */
+export async function buildFolder(
+    workspacePath: string,
+    dir: string,
+    fullPath: string,
+    hostId: string | null | undefined,
+    options: BuildFileTreeOptions = {}
+): Promise<FileTreeNode[]> {
+    if (!hostId) return buildFileTree(workspacePath, dir, { ...options, maxDepth: 1 });
+    const nodes = await getRemoteDaemon(hostId).call<FileTreeNode[]>('tree', { path: fullPath, showHidden: options.showHiddenFiles ?? false, maxDepth: 1 });
+    return nodes.map(n => ({ ...n, path: `${dir}/${n.path}`, ...(n.type === 'directory' ? { partial: true } : {}) }));
 }
 
 // Get file content with language detection

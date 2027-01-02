@@ -4662,6 +4662,7 @@
     "collapseAll": "Tüm klasörleri daralt",
     "expandAll": "Tüm klasörleri aç",
     "resultLimit": "İlk {{count}} eşleşme gösteriliyor. Sonuçları daraltmak için arama kriterlerinizi netleştirin.",
+    "filterUnread": "Bu proje çok büyük. Henüz açmadığınız klasörlerde arama yapılmaz.",
     "collapse": "Keşfi daralt"
   },
   "projectCard": {

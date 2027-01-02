@@ -4682,6 +4682,7 @@
         "collapseAll": "摺疊全部資料夾",
         "expandAll": "展開全部資料夾",
         "resultLimit": "僅顯示前 {{count}} 個符合項目，請繼續輸入以縮小範圍。",
+        "filterUnread": "專案很大，還沒開啟過的資料夾不在搜尋範圍內。",
         "collapse": "收起檔案瀏覽器"
     },
     "projectCard": {

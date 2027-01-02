@@ -157,7 +157,7 @@ func TestBuildTreeTimeBudgetReturnsPartialBFS(t *testing.T) {
 		t.Fatalf("expected truncated=true when budget expired")
 	}
 	// Root entries (a, b, top.txt) and completed folder a are returned cleanly.
-	want := `[{"name":"a","path":"a","type":"directory","children":[{"name":"inside-a.txt","path":"a/inside-a.txt","type":"file"}]},{"name":"b","path":"b","type":"directory","children":[]},{"name":"top.txt","path":"top.txt","type":"file"}]`
+	want := `[{"name":"a","path":"a","type":"directory","children":[{"name":"inside-a.txt","path":"a/inside-a.txt","type":"file"}]},{"name":"b","path":"b","type":"directory","children":[],"partial":true},{"name":"top.txt","path":"top.txt","type":"file"}]`
 	if got := jsonx.MarshalString(res.nodes); got != want {
 		t.Fatalf("got  %s\nwant %s", got, want)
 	}

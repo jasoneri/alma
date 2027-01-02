@@ -4693,6 +4693,7 @@
         "collapseAll": "折叠全部文件夹",
         "expandAll": "展开全部文件夹",
         "resultLimit": "仅显示前 {{count}} 个匹配项，请继续输入以缩小范围。",
+        "filterUnread": "项目很大，还没打开过的文件夹不在搜索范围内。",
         "collapse": "收起文件浏览器"
     },
     "projectCard": {

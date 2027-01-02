@@ -120,7 +120,12 @@ class AgentFilesModel(val paneID: String, private val backend: Backend) {
         val r = checked(backend.get(path("/api/herdr/files", "showHiddenFiles" to showHidden.toString(), "dir" to dir)))
         val json = r.json
         val list = json?.get("files")?.array ?: throw AgentError("Bad file list payload (${r.body.size} bytes)")
-        return FileNode.sorted(list.mapNotNull { FileNode.from(it) }) to (json?.get("dir")?.string != null)
+        val oneLevel = json?.get("dir")?.string != null
+        // One level: what its folders hold isn't said, which an older Alma
+        // doesn't mark, and every folder read "Empty".
+        val nodes = FileNode.sorted(list.mapNotNull { FileNode.from(it) })
+            .map { if (oneLevel && it.isDirectory) it.copy(partial = true) else it }
+        return nodes to oneLevel
     }
 
     suspend fun loadFiles() {

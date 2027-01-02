@@ -26,6 +26,17 @@ extension AlmaAPI {
         return FileNode.sorted(list.compactMap(FileNode.init))
     }
 
+    /// The entries of one folder (relative path), read as it opens where the
+    /// tree says it is `partial`.
+    func workspaceFolder(id: String, folder: String, showHidden: Bool) async throws -> [FileNode] {
+        let dir = folder.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? folder
+        let r = try check(await backend.get("/api/workspaces/\(id)/files?showHiddenFiles=\(showHidden)&dir=\(dir)"))
+        guard let list = r.json?["files"]?.array else {
+            throw APIError(status: r.status, message: "Bad file list payload (\(r.body.count) bytes)")
+        }
+        return FileNode.sorted(list.compactMap(FileNode.init))
+    }
+
     func fileContent(workspaceId: String, path: String, maxBytes: Int = 400_000) async throws -> FileContent {
         let r = try check(await backend.get("/api/workspaces/\(workspaceId)/files/\(Self.encodePath(path))?maxBytes=\(maxBytes)"))
         guard let j = r.json else { throw APIError(status: r.status, message: "Bad file payload") }

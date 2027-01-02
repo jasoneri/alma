@@ -73,6 +73,11 @@ type treeNode struct {
 	isDir    bool
 	obj      *jsonx.Object
 	children *[]*treeNode
+	// partial: the walk stopped (entries, time or depth) before this folder
+	// was read to its end. Sent as `"partial": true`, so a client reads it
+	// with `?dir=` as it opens; without the mark its `"children": []` was the
+	// same as an empty folder's (#1862).
+	partial bool
 }
 
 func nodesJSON(ns []*treeNode) []any {
@@ -80,6 +85,9 @@ func nodesJSON(ns []*treeNode) []any {
 	for i, n := range ns {
 		if n.isDir {
 			n.obj.Set("children", nodesJSON(*n.children))
+			if n.partial {
+				n.obj.Set("partial", true)
+			}
 		}
 		out[i] = n.obj
 	}
@@ -135,6 +143,7 @@ func buildTreeWithOpts(root, start string, opts treeOptions) (treeResult, error)
 	type level struct {
 		rel   string
 		nodes *[]*treeNode
+		node  *treeNode // nil for the start folder
 	}
 	left := opts.maxEntries
 	if left <= 0 {
@@ -142,7 +151,7 @@ func buildTreeWithOpts(root, start string, opts treeOptions) (treeResult, error)
 	}
 	maxDepth := opts.maxDepth
 	truncated := false
-	cur := []level{{start, &top}}
+	cur := []level{{start, &top, nil}}
 	for len(cur) > 0 && left > 0 && maxDepth != 0 {
 		maxDepth--
 		var next []level
@@ -172,11 +181,13 @@ func buildTreeWithOpts(root, start string, opts treeOptions) (treeResult, error)
 				if isRootLevel {
 					return treeResult{}, err
 				}
+				dir.node.partial = false // gone or unreadable: shown empty
 				continue
 			}
+			cut := false
 			for _, e := range entries {
 				if left <= 0 {
-					truncated = true
+					truncated, cut = true, true
 					break
 				}
 				// Check entry name before Type()/Info() so heavy ignored folders
@@ -201,8 +212,9 @@ func buildTreeWithOpts(root, start string, opts treeOptions) (treeResult, error)
 					left--
 					children := []*treeNode{}
 					o := obj("name", name, "path", rel, "type", "directory")
-					*dir.nodes = append(*dir.nodes, &treeNode{name: name, isDir: true, obj: o, children: &children})
-					next = append(next, level{rel, &children})
+					n := &treeNode{name: name, isDir: true, obj: o, children: &children, partial: true} // until it is read
+					*dir.nodes = append(*dir.nodes, n)
+					next = append(next, level{rel, &children, n})
 				case t.IsRegular():
 					left--
 					o := obj("name", name, "path", rel, "type", "file")
@@ -226,6 +238,9 @@ func buildTreeWithOpts(root, start string, opts treeOptions) (treeResult, error)
 				return coll.CompareString(ns[i].name, ns[j].name) < 0
 			})
 			treeCollators.Put(coll)
+			if dir.node != nil {
+				dir.node.partial = cut
+			}
 		}
 		if budgetExceeded {
 			break
@@ -252,7 +267,10 @@ func (s *Service) files(w http.ResponseWriter, r *http.Request, _ []byte, _ bool
 		return err
 	}
 	if host := ws.RemoteHostID(); host != "" {
-		return s.remoteFiles(w, r, ws, host, qtrue(q, "showHiddenFiles"))
+		return s.remoteFiles(w, r, ws, host, q)
+	}
+	if dir := dirParam(q); dir != "" {
+		return s.folderFiles(w, r, ws, dir, qtrue(q, "showHiddenFiles"))
 	}
 	maxDepth := -1
 	for _, k := range []string{"depth", "maxDepth"} {
@@ -284,11 +302,103 @@ func (s *Service) files(w http.ResponseWriter, r *http.Request, _ []byte, _ bool
 	return nil
 }
 
+// dirParam is the route's `dir`: the one folder to list, relative to the
+// workspace, "" for the whole tree.
+func dirParam(q url.Values) string {
+	v, present, rep := qone(q, "dir")
+	if !present || rep {
+		return ""
+	}
+	if v = path.Clean(strings.Trim(v, "/")); v == "." {
+		return ""
+	}
+	return v
+}
+
+// folderFiles answers `?dir=`: the entries of one folder, read as a client
+// opens one the tree marked partial (#1862). Its own subfolders are partial
+// too, and dir in the answer is the folder that was read.
+func (s *Service) folderFiles(w http.ResponseWriter, r *http.Request, ws *workspace, dir string, showHidden bool) error {
+	full, inside, unsure := containedPath(ws.Path(), dir, false, followAll)
+	if unsure {
+		return errDefer
+	}
+	if !inside {
+		httpx.Error(w, r, 403, "Access denied: path traversal detected")
+		return nil
+	}
+	if st, err := os.Stat(full); err != nil && isNotExist(err) || err == nil && !st.IsDir() {
+		httpx.Error(w, r, 404, "Folder not found")
+		return nil
+	}
+	unc := fswatch.IsUNCPath(ws.Path())
+	res, err := buildTreeWithOpts(ws.Path(), dir, treeOptions{
+		ctx:          r.Context(),
+		showHidden:   showHidden,
+		maxEntries:   treeMaxEntries,
+		maxDepth:     1,
+		skipFileStat: unc,
+	})
+	if err != nil {
+		if r.Context().Err() != nil {
+			return nil
+		}
+		httpx.Error(w, r, 500, "Failed to get workspace files: "+err.Error())
+		return nil
+	}
+	out := obj("files", res.nodes, "workspacePath", ws.Path(), "dir", dir)
+	if res.truncated {
+		out.Set("truncated", true)
+	}
+	httpx.JSON(w, r, 200, out)
+	return nil
+}
+
+// remoteFolderFiles is folderFiles on a remote workspace's host: the
+// daemon's tree of that one folder, its paths made the workspace's again.
+func (s *Service) remoteFolderFiles(w http.ResponseWriter, r *http.Request, ws *workspace, host, dir string, showHidden bool) error {
+	if s.RemoteCall == nil {
+		return httpx.DeferBecause("remote workspace tree")
+	}
+	full, inside := remoteEntry(ws.Path(), dir, false)
+	if !inside {
+		httpx.Error(w, r, 403, "Access denied: path traversal detected")
+		return nil
+	}
+	out, err := s.RemoteCall(r.Context(), host, "tree", map[string]any{"path": full, "showHidden": showHidden, "maxDepth": 1}, 60*time.Second)
+	if err != nil {
+		return remoteFail(w, r, err, "Failed to get workspace files: ", map[string]remoteStatus{"ENOENT": {404, "Folder not found"}, "ENOTDIR": {404, "Folder not found"}})
+	}
+	v, err := jsonx.Parse(out)
+	files, ok := v.([]any)
+	if err != nil || !ok {
+		httpx.Error(w, r, 500, "Failed to get workspace files: unexpected answer")
+		return nil
+	}
+	for _, f := range files {
+		if o, ok := jsonx.AsObject(f); ok {
+			if p, _ := o.Val("path").(string); p != "" {
+				o.Set("path", dir+"/"+p)
+			}
+			// A daemon from before the mark: its subfolders weren't read either.
+			if t, _ := o.Val("type").(string); t == "directory" {
+				o.Set("partial", true)
+			}
+		}
+	}
+	httpx.JSON(w, r, 200, obj("files", files, "workspacePath", ws.Path(), "dir", dir))
+	return nil
+}
+
 // remoteFiles is buildFileTree for a remote workspace (G379): the host's
 // daemon walks the tree in one call, and a failure is the route's 500.
-func (s *Service) remoteFiles(w http.ResponseWriter, r *http.Request, ws *workspace, host string, showHidden bool) error {
+func (s *Service) remoteFiles(w http.ResponseWriter, r *http.Request, ws *workspace, host string, q url.Values) error {
 	if s.RemoteTree == nil || ws.Path() == "" || os.Getenv("ALMA_NODE_REMOTE_TREE") == "1" {
 		return httpx.DeferBecause("remote workspace tree")
+	}
+	showHidden := qtrue(q, "showHiddenFiles")
+	if dir := dirParam(q); dir != "" {
+		return s.remoteFolderFiles(w, r, ws, host, dir, showHidden)
 	}
 	tree, err := s.RemoteTree(r.Context(), host, ws.Path(), showHidden)
 	if err != nil {

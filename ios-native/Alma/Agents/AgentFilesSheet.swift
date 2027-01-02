@@ -65,7 +65,12 @@ final class AgentFilesModel: FileSource, Identifiable {
         guard let list = r.json?["files"]?.array else {
             throw APIError(status: r.status, message: "Bad file list payload (\(r.body.count) bytes)")
         }
-        return (FileNode.sorted(list.compactMap(FileNode.init)), r.json?["dir"]?.string != nil)
+        let oneLevel = r.json?["dir"]?.string != nil
+        var nodes = FileNode.sorted(list.compactMap(FileNode.init))
+        // One level: what its folders hold isn't said, which an older Alma
+        // doesn't mark, and every folder read "Empty".
+        if oneLevel { for i in nodes.indices where nodes[i].isDirectory { nodes[i].partial = true } }
+        return (nodes, oneLevel)
     }
 
     func loadFiles() async {

@@ -34,6 +34,9 @@ type artFilesState struct {
 	memFor    string // the workspace expanded belongs to
 
 	tree     []*api.ArtFileNode
+	base     []*api.ArtFileNode // the server's own, before the folders read one by one
+	cut      bool               // it left folders unread (artifacts_files_folders.go)
+	folders  *artFolderReads
 	loaded   bool
 	loading  bool
 	loadErr  string
@@ -173,6 +176,7 @@ func (st *artFilesState) leave(a *App, s *artState) {
 	st.treeSeq++
 	st.view.seq++
 	st.tree, st.loaded, st.loading, st.loadErr = nil, false, false, ""
+	st.base, st.cut, st.folders = nil, false, nil
 	st.view = artFileView{seq: st.view.seq}
 	st.selected = ""
 	if st.pending == "" {
@@ -263,6 +267,7 @@ func (a *App) artLoadTreeOpts(s *artState, forceRefresh bool) {
 // artSetTree takes a new tree, from a fetch or the watcher.
 func (a *App) artSetTree(s *artState, files []*api.ArtFileNode) {
 	st := &s.files
+	files = a.artTreeCame(s, files) // artifacts_files_folders.go
 	st.tree = files
 	st.loaded = true
 	st.loadErr = ""

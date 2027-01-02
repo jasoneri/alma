@@ -751,6 +751,7 @@ func (a *App) artWorkspaceLeft() {
 func (a *App) artFileChanged(path, event string) {
 	s := a.artS()
 	s.files.fileChanged(a, s, path, event)
+	a.artFolderChanged(s, path, event)
 	s.gitp.fileChanged(a, s, path, event)
 	s.diff.fileChanged(a, s, path, event)
 }

@@ -328,6 +328,12 @@ private fun FolderBody(ws: WorkspaceModel, folder: String?) {
     val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     val nodes = ws.children(folder)
+    // A folder the tree stopped short of is read as it opens, and again
+    // after a change in it.
+    val error = ws.folderError(folder)
+    LaunchedEffect(folder, ws.filesLoaded, ws.folderGeneration, error) {
+        if (folder != null && error == null) ws.loadFolder(folder)
+    }
     Box(Modifier.fillMaxSize().background(Theme.Surface.background)) {
         when {
             ws.workspaceMissing || ws.workspaceId == null -> Centered {
@@ -336,12 +342,12 @@ private fun FolderBody(ws: WorkspaceModel, folder: String?) {
                     "This chat isn't in a project, so there are no files to browse.",
                 )
             }
-            !ws.filesLoaded -> Column(Modifier.fillMaxSize()) {
+            !ws.folderLoaded(folder) -> Column(Modifier.fillMaxSize()) {
                 repeat(8) { FileRowSkeleton() }
             }
-            ws.filesError != null -> Centered {
-                ContentUnavailable("Couldn't load files", "exclamationmark.triangle", ws.filesError) {
-                    BorderedButton("Try Again") { scope.launch { ws.loadFiles() } }
+            error != null -> Centered {
+                ContentUnavailable("Couldn't load files", "exclamationmark.triangle", error) {
+                    BorderedButton("Try Again") { scope.launch { ws.retryFolder(folder) } }
                 }
             }
             nodes.isEmpty() -> Centered {
@@ -383,7 +389,7 @@ fun FileRow(node: FileNode) {
     Row(
         // iOS pitches these rows 52.0pt (156px at 3x); with Inter on SF's
         // metrics (Type.kt) 6.5 a side lands on it.
-        Modifier.fillMaxWidth().padding(vertical = 6.5.dp),
+        Modifier.fillMaxWidth().padding(vertical = 6.5.dp).heightIn(min = 39.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -391,8 +397,11 @@ fun FileRow(node: FileNode) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             T(node.name, IosFont.body, Sys.label, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
             if (node.isDirectory) {
-                val n = node.children.size
-                T(if (n == 0) "Empty" else "$n item${if (n == 1) "" else "s"}", IosFont.footnote, Sys.secondaryLabel)
+                // How many is known once the folder was read.
+                if (!node.partial) {
+                    val n = node.children.size
+                    T(if (n == 0) "Empty" else "$n item${if (n == 1) "" else "s"}", IosFont.footnote, Sys.secondaryLabel)
+                }
             } else {
                 val parts = buildList {
                     node.size?.let { add(me.yetone.alma.support.ByteCount.file(it.toLong())) }

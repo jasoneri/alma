@@ -30,8 +30,18 @@ suspend fun AlmaApi.workspace(id: String): Workspace {
     return Workspace.from(r.json) ?: throw ApiError(r.status, "Bad workspace payload")
 }
 
-suspend fun AlmaApi.workspaceFiles(id: String, showHidden: Boolean): List<FileNode> {
-    val r = check(backend.get("/api/workspaces/$id/files?showHiddenFiles=$showHidden"))
+suspend fun AlmaApi.workspaceFiles(id: String, showHidden: Boolean): List<FileNode> =
+    fileList("/api/workspaces/$id/files?showHiddenFiles=$showHidden")
+
+/** The entries of one folder (relative path), read as it opens where the
+ *  tree says it is `partial`. */
+suspend fun AlmaApi.workspaceFolder(id: String, folder: String, showHidden: Boolean): List<FileNode> {
+    val dir = java.net.URLEncoder.encode(folder, "UTF-8").replace("+", "%20")
+    return fileList("/api/workspaces/$id/files?showHiddenFiles=$showHidden&dir=$dir")
+}
+
+private suspend fun AlmaApi.fileList(path: String): List<FileNode> {
+    val r = check(backend.get(path))
     // A body that is not {files: [...]} is a failure, not an empty project:
     // reading it as [] showed "Empty folder" for a tree that never arrived.
     // Parsed and sorted off the main thread: a project's whole tree is

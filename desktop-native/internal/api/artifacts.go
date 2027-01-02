@@ -36,6 +36,9 @@ type ArtFileNode struct {
 	Children   []*ArtFileNode `json:"children,omitempty"`
 	Size       int64          `json:"size,omitempty"`
 	ModifiedAt string         `json:"modifiedAt,omitempty"`
+	// Partial: the server did not read this folder to its end (a big
+	// project); ArtFolder does.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // ArtFileContent is FileContentResponse.
@@ -261,6 +264,19 @@ func (c *Client) artFiles(ctx context.Context, id string, hidden, refresh bool) 
 	}
 	err := c.do(ctx, http.MethodGet, p, nil, &out)
 	return out.Files, out.WorkspacePath, err
+}
+
+// ArtFolder lists one folder of the workspace, its own subfolders unread.
+func (c *Client) ArtFolder(ctx context.Context, id, dir string, hidden bool) ([]*ArtFileNode, error) {
+	q := url.Values{"dir": {dir}}
+	if hidden {
+		q.Set("showHiddenFiles", "true")
+	}
+	var out struct {
+		Files []*ArtFileNode `json:"files"`
+	}
+	err := c.do(ctx, http.MethodGet, artWS(id)+"/files?"+q.Encode(), nil, &out)
+	return out.Files, err
 }
 
 // ArtFileContent reads a text file; maxBytes < 0 means the server default.

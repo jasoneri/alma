@@ -4693,6 +4693,7 @@
         "collapseAll": "모든 폴더 접기",
         "expandAll": "모든 폴더 펼치기",
         "resultLimit": "처음 {{count}}개만 표시하고 있어요. 검색어를 더 구체적으로 입력해 보세요.",
+        "filterUnread": "프로젝트가 매우 커서 아직 열지 않은 폴더는 검색되지 않아요.",
         "collapse": "탐색기 접기"
     },
     "projectCard": {

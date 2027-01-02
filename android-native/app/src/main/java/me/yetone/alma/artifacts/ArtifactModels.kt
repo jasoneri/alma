@@ -16,6 +16,9 @@ data class FileNode(
     val size: Int?,
     val modifiedAt: Instant?,
     val children: List<FileNode>,
+    /** A folder the computer didn't read to the end: what [children] holds
+     *  is not all of it, and it is read by itself as it opens. */
+    val partial: Boolean = false,
 ) {
     val id: String get() = path
 
@@ -37,6 +40,7 @@ data class FileNode(
                 size = json["size"]?.int,
                 modifiedAt = Iso.parse(json["modifiedAt"]?.string),
                 children = sorted((json["children"]?.array ?: emptyList()).mapNotNull { from(it) }),
+                partial = json["partial"]?.bool ?: false,
             )
         }
 

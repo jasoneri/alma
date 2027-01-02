@@ -334,8 +334,11 @@ struct FileRow: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                 if node.isDirectory {
-                    Text(node.children.isEmpty ? "Empty" : "\(node.children.count) item\(node.children.count == 1 ? "" : "s")")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    // How many is known once the folder was read.
+                    if !node.partial {
+                        Text(node.children.isEmpty ? "Empty" : "\(node.children.count) item\(node.children.count == 1 ? "" : "s")")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                 } else {
                     HStack(spacing: 6) {
                         if let s = node.size { Text(ByteCountFormatter.string(fromByteCount: Int64(s), countStyle: .file)) }
@@ -349,6 +352,7 @@ struct FileRow: View {
             }
             Spacer(minLength: 0)
         }
+        .frame(minHeight: 40)
         .padding(.vertical, 6)
     }
 }

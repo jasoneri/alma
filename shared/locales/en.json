@@ -4695,6 +4695,7 @@
         "collapseAll": "Collapse all folders",
         "expandAll": "Expand all folders",
         "resultLimit": "Showing the first {{count}} matches. Refine your search to narrow the results.",
+        "filterUnread": "This project is very large. Folders you haven't opened aren't searched.",
         "collapse": "Collapse explorer"
     },
     "projectCard": {

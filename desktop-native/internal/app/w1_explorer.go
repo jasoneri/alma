@@ -59,10 +59,10 @@ func (a *App) w1ExpandAll(s *artState) {
 	if filtering {
 		m := a.w1FilterExp(s)
 		clear(m)
-		artAllDirs(nodes, m)
+		artReadDirs(nodes, m)
 		return
 	}
-	artAllDirs(nodes, s.files.expanded)
+	artReadDirs(nodes, s.files.expanded) // artifacts_files_folders.go
 }
 
 // w1FilterToggle is handleToggleExpand while filtering: only the filter's

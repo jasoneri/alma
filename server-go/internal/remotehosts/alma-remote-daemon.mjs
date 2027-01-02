@@ -185,7 +185,7 @@ async function buildTree(root, { showHidden = false, maxEntries = 20_000, maxDep
         }
     };
     const nodes = [];
-    const queue = [{ rel: '', nodes, depth: 0 }];
+    const queue = [{ rel: '', nodes, depth: 0, node: null, read: false }];
     let left = cap;
     let timedOut = false;
     for (let i = 0; i < queue.length && left > 0; i++) {
@@ -204,10 +204,15 @@ async function buildTree(root, { showHidden = false, maxEntries = 20_000, maxDep
                 break;
             }
             if (i === 0) throw error;
+            dir.read = true; // gone or unreadable: shown empty
             continue;
         }
+        let cut = false;
         for (const entry of entries) {
-            if (left <= 0) break;
+            if (left <= 0) {
+                cut = true;
+                break;
+            }
             if (Date.now() >= deadline) {
                 timedOut = true;
                 break;
@@ -216,8 +221,9 @@ async function buildTree(root, { showHidden = false, maxEntries = 20_000, maxDep
             const childRel = dir.rel ? `${dir.rel}/${entry.name}` : entry.name;
             if (entry.isDirectory()) {
                 const children = [];
-                dir.nodes.push({ name: entry.name, path: childRel, type: 'directory', children });
-                queue.push({ rel: childRel, nodes: children, depth: dir.depth + 1 });
+                const node = { name: entry.name, path: childRel, type: 'directory', children };
+                dir.nodes.push(node);
+                queue.push({ rel: childRel, nodes: children, depth: dir.depth + 1, node, read: false });
                 left--;
             } else if (entry.isFile()) {
                 const node = { name: entry.name, path: childRel, type: 'file' };
@@ -237,7 +243,11 @@ async function buildTree(root, { showHidden = false, maxEntries = 20_000, maxDep
         }
         dir.nodes.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'directory' ? -1 : 1));
         if (timedOut) break;
+        dir.read = !cut;
     }
+    // A folder the walk did not read to its end says so: its "children": []
+    // would read as an empty folder's, and the client lists it as it opens.
+    for (const dir of queue) if (dir.node && !dir.read) dir.node.partial = true;
     if (timedOut || left <= 0) console.error(`[Remote FileTree] ${root}: ${timedOut ? 'time budget reached' : 'entry limit reached'}, returning partial tree`);
     return nodes;
 }

@@ -22,6 +22,7 @@ final class WorkspaceModel {
     private(set) var files: [FileNode] = []
     private(set) var filesLoaded = false
     private(set) var filesError: String?
+    private let unread = UnreadFolders()
 
     private(set) var writes: [FileWrite] = []
     private(set) var stats: DiffStats?
@@ -100,6 +101,7 @@ final class WorkspaceModel {
         files = []
         filesLoaded = false
         filesError = nil
+        unread.reset()
         workspaceMissing = workspaceId == nil
         terminals = []
         terminalsLoaded = false
@@ -190,6 +192,7 @@ final class WorkspaceModel {
         do {
             files = try await api.workspaceFiles(id: id, showHidden: showHidden)
             filesError = nil
+            unread.refresh()
         } catch {
             if error.isCancellation { return }
             if files.isEmpty { filesError = error.localizedDescription }
@@ -221,12 +224,36 @@ final class WorkspaceModel {
         FileChangeGroup.group(writes, workspacePath: workspacePath)
     }
 
-    func node(at path: String) -> FileNode? { FileNode.find(path, in: files) }
+    func node(at path: String) -> FileNode? { unread.node(at: path, in: files) }
 
     func children(of path: String?) -> [FileNode] {
         guard let path, !path.isEmpty else { return files }
-        return node(at: path)?.children ?? []
+        return unread.children(of: path, in: files)
     }
+
+    func folderLoaded(_ folder: String?) -> Bool {
+        filesLoaded && unread.isLoaded(folder ?? "", in: files)
+    }
+
+    func folderError(_ folder: String?) -> String? {
+        guard let folder, !folder.isEmpty, filesError == nil else { return filesError }
+        return unread.error(folder, in: files)
+    }
+
+    func loadFolder(_ folder: String) async {
+        guard filesLoaded, let id = workspaceId else { return }
+        await unread.load(folder, in: files) {
+            guard let api = self.api else { throw APIError(status: 0, message: String(localized: "Not connected to your computer.")) }
+            return try await api.workspaceFolder(id: id, folder: folder, showHidden: showHidden)
+        }
+    }
+
+    func retryFolder(_ folder: String) {
+        if filesError != nil { Task { await loadFiles() } } else { unread.retry(folder) }
+    }
+
+    /// Also once the tree is here, for a folder opened before it.
+    var folderGeneration: Int { filesLoaded ? unread.generation : -1 }
 
     // MARK: - Live updates
 
@@ -288,11 +315,15 @@ final class WorkspaceModel {
     private func apply(_ event: SocketEvent) {
         switch event {
         case .tree(let tree):
-            if tree != files { files = tree }
+            if tree != files {
+                files = tree
+                unread.changed("")
+            }
             filesLoaded = true
             filesError = nil
         case .change(let path):
             fileVersions[path, default: 0] += 1
+            unread.changed(path)
         }
     }
 }
@@ -323,7 +354,7 @@ extension WorkspaceModel: FileSource {
     /// bytes. Nil once the Mac said it changed since the tree came (the tree
     /// may not have caught up) or when it didn't say: then it is fetched.
     func cacheVersion(of path: String) -> String? {
-        guard fileVersions[path] == nil, let node = FileNode.find(path, in: files), !node.isDirectory,
+        guard fileVersions[path] == nil, let node = node(at: path), !node.isDirectory,
               let size = node.size, let modified = node.modifiedAt else { return nil }
         return "\(size)@\(modified.timeIntervalSince1970)"
     }

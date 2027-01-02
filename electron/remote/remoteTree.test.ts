@@ -52,6 +52,13 @@ describe('remote sidebar tree protocol', () => {
         expect(all.some(n => n.name === '.alma-snapshots' || n.name === '.git')).toBe(false);
         expect(all.filter(n => n.type === 'file').every(n => n.size === undefined)).toBe(true);
     });
+    it('marks the folders it did not read to the end, and only those', async () => {
+        const marked = async (params: object) => (await rpc<FileTreeNode[]>('tree', { path: dir, ...params })).filter(n => n.partial).map(n => n.name);
+        // a-big gets one or two of its entries, z-sibling none.
+        expect(await marked({ maxEntries: 5 })).toEqual(['a-big', 'z-sibling']);
+        expect(await marked({ maxDepth: 1 })).toEqual(['a-big', 'z-sibling']);
+        expect(await marked({})).toEqual([]);
+    });
     it('honors shallow reads and explicit stat requests without changing the tree wire format', async () => {
         const nodes = await rpc<FileTreeNode[]>('tree', { path: dir, maxDepth: 1, skipFileStat: false });
         expect(nodes.map(n => n.name)).toEqual(['a-big', 'z-sibling', 'root.txt']);

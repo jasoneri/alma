@@ -11,6 +11,9 @@ struct FileNode: Identifiable, Hashable, Sendable {
     let size: Int?
     let modifiedAt: Date?
     var children: [FileNode]
+    /// A folder the computer didn't read to the end: what `children` holds
+    /// is not all of it, and it is read by itself as it opens.
+    var partial: Bool
 
     var id: String { path }
 
@@ -22,6 +25,7 @@ struct FileNode: Identifiable, Hashable, Sendable {
         size = json["size"]?.int
         modifiedAt = Date.fromISO(json["modifiedAt"]?.string)
         children = Self.sorted((json["children"]?.array ?? []).compactMap(FileNode.init))
+        partial = json["partial"]?.bool ?? false
     }
 
     /// A Windows Alma sends `src\app\main.ts`: the lookup below matches on

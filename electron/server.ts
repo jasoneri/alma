@@ -953,6 +953,7 @@ import { normalizeManagedAgentsSettings, type AgentOrchestrationSettings } from 
 import {
     workspaceFileWatcher,
     buildFileTreeShared,
+    buildFolder,
     getFileContent,
     touchFile,
     writeTextFile,
@@ -40200,6 +40201,22 @@ ${memoryList}`;
             if (!workspace) {
                 console.log(`[getWorkspaceFiles] Workspace not found in DB: ${id}`);
                 return res.status(404).json({ error: 'Workspace not found' });
+            }
+
+            // One folder, read as a client opens one the tree marked partial.
+            const dir = typeof req.query.dir === 'string' ? path.posix.normalize(req.query.dir.replace(/^\/+|\/+$/g, '')) : '.';
+            if (dir !== '.') {
+                const fullPath = workspace.remoteHostId ? this.resolveWorkspaceEntry(workspace, dir, false) : realPathWithin(workspace.path, dir);
+                if (!fullPath) {
+                    return res.status(403).json({ error: 'Access denied: path traversal detected' });
+                }
+                try {
+                    const files = await buildFolder(workspace.path, dir, fullPath, workspace.remoteHostId, { showHiddenFiles });
+                    return res.json({ files, workspacePath: workspace.path, dir });
+                } catch (error: any) {
+                    if (error?.code !== 'ENOENT' && error?.code !== 'ENOTDIR') throw error;
+                    return res.status(404).json({ error: 'Folder not found' });
+                }
             }
 
             const rawDepth = typeof req.query.depth === 'string' ? req.query.depth : typeof req.query.maxDepth === 'string' ? req.query.maxDepth : undefined;
