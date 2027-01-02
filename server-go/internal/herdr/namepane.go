@@ -15,9 +15,11 @@ var almaCommand = lazyre.New("`alma (swarm|lead|board|legion|send|herdr) ")
 // their chat from HC_TERMINAL_ID (bin/alma, herdrChatPane), but Dim keeps
 // one server for all its chats and gives a command only the variables on its
 // own list, so a member's `alma swarm post` was refused and its result never
-// reached the board.
+// reached the board. agy's commands have them, but with its Shared Server on
+// they are those of the chat that started the server, and a member would post
+// as that one.
 func namePane(text, agent, pane string) string {
-	if agent != "dim" || pane == "" {
+	if (agent != "dim" && agent != "agy") || pane == "" {
 		return text
 	}
 	// A chat on another computer: its own `alma` knows it without the machine.

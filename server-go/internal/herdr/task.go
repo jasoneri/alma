@@ -956,6 +956,22 @@ func (h *hubSession) failIfTrustPrompt(pane string) error {
 		"Ask the user whether to trust that folder; then `alma herdr answer --pane "+pane+" --option "+strconv.Itoa(trustYes(screen))+"` and `alma herdr send --pane "+pane+" \"<task>\"`")
 }
 
+// failIfAgyAsks waits for a new agy's input box, as the launch does
+// (launchInputBox): what is typed before it is up is dropped, and a swarm
+// member would sit there without its brief. A question in the box's place
+// holds the task; the error names the pane, so that a swarm keeps the member
+// and sends its brief once the question is answered.
+func (h *hubSession) failIfAgyAsks(agent, pane string) error {
+	if agent != "agy" || !h.inputBox(pane) {
+		return nil
+	}
+	if err := h.failIfTrustPrompt(pane); err != nil {
+		return err
+	}
+	return rpcErr("agent_blocked", "the new chat "+pane+" asks the user something before it starts, so the task was not sent. "+
+		"Ask the user to answer it in that chat (`alma herdr read --pane "+pane+"`); then `alma herdr send --pane "+pane+" \"<task>\"`")
+}
+
 func (h *hubSession) paste(pane, text string) error {
 	if _, _, err := h.call("pane.send_text", paneParams(pane, "text", "\x1b[200~"+text+"\x1b[201~"), 0); err != nil {
 		return err
@@ -1494,7 +1510,11 @@ func (h *hubSession) sendTask(req taskRequest) (*taskResult, error) {
 		if agent == "codex" {
 			herdrtranscript.NoteCodexPrompt(fromCoreID(pane), text, float64(time.Now().UnixMilli()))
 		}
-		if err := h.prompt(target, pane, req.words(text, agent, pane), true); err != nil {
+		err := h.failIfAgyAsks(agent, pane)
+		if err == nil {
+			err = h.prompt(target, pane, req.words(text, agent, pane), true)
+		}
+		if err != nil {
 			h.dropBlank(pane, err)
 			return nil, err
 		}

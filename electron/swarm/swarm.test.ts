@@ -192,6 +192,18 @@ describe('SwarmService', () => {
         expect(herdr.starts.at(-1)).toMatchObject({ agent: 'codebuddy', title: 'helper', args });
     });
 
+    it('adds an agy member, told to leave its own /swarm; the helper it adds is one too', async () => {
+        await svc.add({ pane: 'w1:p1', name: 'seed', brief: 'b' });
+        expect(herdr.starts.at(-1)!.text).toContain('the `swarm` skill has the details');
+        const args = ['--model', 'gemini-3-pro'];
+        const r = await svc.add({ pane: 'w1:p1', name: 'scout', brief: 'Look around.', agent: 'agy', model: 'gemini-3-pro' });
+        expect(herdr.starts.at(-1)).toMatchObject({ agent: 'agy', title: 'scout', args });
+        expect(herdr.starts.at(-1)!.text).toContain('not your own /swarm or its skill');
+        expect(herdr.starts.at(-1)!.text).not.toContain('the `swarm` skill has the details');
+        await svc.add({ pane: r.added[0].pane, name: 'helper', brief: 'Help scout.' });
+        expect(herdr.starts.at(-1)).toMatchObject({ agent: 'agy', title: 'helper', args });
+    });
+
     it('wakes a waiting member with posts that name it, once', async () => {
         await svc.add({ pane: 'w1:p1', name: 'parser', brief: 'b' });
         herdr.set('w1:p1', 'idle');

@@ -295,19 +295,27 @@ export function nudgeText(m: Member, parent: string): string {
     );
 }
 
-/** A worker's first message: who it is, the board's rules, and its brief. */
+/**
+ * A worker's first message: who it is, the board's rules, and its brief.
+ * An agy member has a /swarm and a `swarm` skill of its own, which know
+ * nothing of this board: it is told to leave them (X: @yichuxue).
+ */
 export function workerPrompt(s: SwarmState, m: Member, briefSeq: number, brief: string, adder: string): string {
     const others = Object.values(s.members)
         .filter(x => !x.killed && x.name !== m.name)
         .map(x => `@${x.name}`)
         .join(' ');
+    const how =
+        m.agent === 'agy'
+            ? "this is Alma's swarm, run with the commands as written below; not your own /swarm or its skill"
+            : 'the `swarm` skill has the details';
     return `You are @${m.name}, a member of the swarm "${s.title}". @${adder} added you; the swarm's board is shared by: ${others || '@' + adder}.
 
 Your brief (#${briefSeq}, from @${adder}) — it is everything you get, so read it closely:
 
 ${brief}
 
-How the swarm works (the \`swarm\` skill has the details):
+How the swarm works (${how}):
 - Do the work in this folder yourself, with your own tools. The board is only for talking.
 - \`alma swarm post "@<name> <text>"\` writes to the board; @name wakes that member, @all every member (only for rules and decisions everyone needs). Refer to earlier posts as #<seq>.
 - When your piece is finished, post the result: \`alma swarm post "@${adder} [done] <what you did, where it is, what is left>"\`, then end your turn.

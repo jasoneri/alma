@@ -14,9 +14,16 @@ installs the `swarm` skill (`alma-swarm` in each agent's skills folder,
 `electron/swarm/skill.ts`); it tells the agent how to run the swarm with
 `alma swarm …`. The first `alma swarm add` makes that chat the coordinator.
 
-Members run Claude Code, Codex, pi, CodeBuddy Code or Dim: the coordinator's own
-agent unless `alma swarm add … --agent <name>` says another. A CodeBuddy Code
-or Dim chat can be a member but has no `/swarm` of its own yet.
+Members run Claude Code, Codex, pi, Antigravity CLI (agy), CodeBuddy Code or
+Dim: the coordinator's own agent unless `alma swarm add … --agent <name>` says
+another. A CodeBuddy Code or Dim chat can be a member but has no `/swarm` of
+its own yet.
+
+An agy member is on Alma's board like the others. Its first message tells it to
+leave its own `/swarm` alone (`WorkerPrompt`), and the commands in Alma's
+messages name its chat (`alma --pane <id> swarm …`, `namepane.go`): with agy's
+Shared Server on, its commands get the environment of the chat that started the
+server.
 
 The skill stays out of `~/.agents/skills` (`skillStaysOut`): Antigravity CLI
 reads that folder too, and with Alma's `swarm` there beside its own `/swarm`

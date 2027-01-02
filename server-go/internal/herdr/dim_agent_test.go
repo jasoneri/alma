@@ -164,15 +164,18 @@ func TestRestartDimKeepsItsSession(t *testing.T) {
 	}
 }
 
-// Dim hides HC_TERMINAL_ID from its commands: Alma's own messages name the
-// chat in them, a person's message is left as it was written.
-func TestDimCommandsNameTheirChat(t *testing.T) {
+// Dim hides HC_TERMINAL_ID from its commands, and agy's shared server gives
+// them another chat's: Alma's own messages name the chat in them, a person's
+// message is left as it was written.
+func TestCommandsNameTheirChat(t *testing.T) {
 	text := "Post it: `alma swarm post \"@lead [done] x\"`, or `alma lead read 2`; `almanac` stays."
 	own := taskRequest{ownWords: true}
 	want := "Post it: `alma --pane hc:t7 swarm post \"@lead [done] x\"`, or `alma --pane hc:t7 lead read 2`; `almanac` stays."
-	for _, pane := range []string{"hc:t7", "hc:m1/t7"} {
-		if got := own.words(text, "dim", pane); got != want {
-			t.Fatalf("%s: %q", pane, got)
+	for _, agent := range []string{"dim", "agy"} {
+		for _, pane := range []string{"hc:t7", "hc:m1/t7"} {
+			if got := own.words(text, agent, pane); got != want {
+				t.Fatalf("%s %s: %q", agent, pane, got)
+			}
 		}
 	}
 	if got := own.words(text, "codex", "hc:t7"); got != text {

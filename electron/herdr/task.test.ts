@@ -62,6 +62,8 @@ function fakeDeps(
         startShellBusy?: number;
         promptError?: Error;
         screen?: string;
+        /** What the pane shows, read by read, before `screen`. */
+        firstScreens?: string[];
         /** What agent.prompt answers (Herdr Core's terminal.send: { status, turn, started }). */
         promptResult?: unknown;
         /** The Enter (counting from 1) after which the pane starts working; 0: never. */
@@ -76,6 +78,7 @@ function fakeDeps(
     let starting = options.startingTimes ?? 0;
     let shellBusy = options.startShellBusy ?? 0;
     let enters = 0;
+    const firstScreens = [...(options.firstScreens ?? [])];
     const deps: TaskDeps = {
         snapshot: () => snap,
         sleep: async () => {},
@@ -89,7 +92,7 @@ function fakeDeps(
                 snap.panes.push({ pane_id: 'w7:p1', workspace_id: 'w7', tab_id: 'w7:t1' });
                 return { workspace: { workspace_id: 'w7' }, root_pane: { pane_id: 'w7:p1' } };
             }
-            if (method === 'pane.read') return { read: { text: options.screen ?? '' } };
+            if (method === 'pane.read') return { read: { text: firstScreens.shift() ?? options.screen ?? '' } };
             if (method === 'pane.process_info' && options.shellInFront !== undefined)
                 return { process_info: { shell_pid: 100, foreground_process_group_id: options.shellInFront ? 100 : 200 } };
             if (method === 'pane.send_keys' && options.startsOnEnter !== undefined) {
@@ -402,6 +405,24 @@ describe('sendTask', () => {
         expect(methods).not.toContain('pane.send_keys');
         // Its tab stays, for the person to answer the screen.
         expect(methods).not.toContain('tab.close');
+    });
+
+    // agy drops what is typed before its input box is up (X: @yichuxue, #954).
+    it("holds a new agy's task until its input box is up, and at a question in its place", async () => {
+        const agyScreen = (name: string) => fs.readFileSync(path.join(__dirname, '../../desktop-native/internal/herdr/testdata/agy-screens', name), 'utf8');
+        const shell = agyScreen('startup-shell.txt');
+        const up = fakeDeps({ firstScreens: [shell, shell], screen: agyScreen('startup-box.txt') });
+        await sendTask(up.deps, { text: 'go', workspace: 'alma', agent: 'agy' });
+        const did = up.calls.map(c => c.method).filter(m => m === 'pane.read' || m === 'agent.prompt');
+        expect(did).toEqual(['pane.read', 'pane.read', 'pane.read', 'pane.read', 'agent.prompt']);
+
+        const asks = fakeDeps({ screen: agyScreen('trust-folder.txt') });
+        await expect(sendTask(asks.deps, { text: 'go', workspace: 'alma', agent: 'agy' })).rejects.toMatchObject({
+            code: 'agent_blocked',
+            message: expect.stringContaining('--pane w2:p9'),
+        });
+        const methods = asks.calls.map(c => c.method);
+        for (const m of ['agent.prompt', 'pane.send_text', 'pane.send_keys', 'tab.close']) expect(methods).not.toContain(m);
     });
 
     it("names the Yes option of Claude Code 2.1's trust screen, which lists No first", async () => {

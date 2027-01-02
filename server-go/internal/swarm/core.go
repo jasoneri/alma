@@ -666,6 +666,8 @@ func NudgeText(m *Member, parent string) string {
 }
 
 // WorkerPrompt is workerPrompt: a worker's first message.
+// An agy member has a /swarm and a `swarm` skill of its own, which know
+// nothing of this board: it is told to leave them (X: @yichuxue).
 func WorkerPrompt(s *State, m *Member, briefSeq int, brief, adder string) string {
 	var others []string
 	for _, x := range s.Members.Values() {
@@ -677,13 +679,17 @@ func WorkerPrompt(s *State, m *Member, briefSeq int, brief, adder string) string
 	if o == "" {
 		o = "@" + adder
 	}
+	how := "the `swarm` skill has the details"
+	if m.Agent == "agy" {
+		how = "this is Alma's swarm, run with the commands as written below; not your own /swarm or its skill"
+	}
 	return "You are @" + m.Name + `, a member of the swarm "` + s.Title + `". @` + adder + " added you; the swarm's board is shared by: " + o + `.
 
 Your brief (#` + strconv.Itoa(briefSeq) + ", from @" + adder + `) — it is everything you get, so read it closely:
 
 ` + brief + `
 
-How the swarm works (the ` + "`swarm`" + ` skill has the details):
+How the swarm works (` + how + `):
 - Do the work in this folder yourself, with your own tools. The board is only for talking.
 - ` + "`alma swarm post \"@<name> <text>\"`" + ` writes to the board; @name wakes that member, @all every member (only for rules and decisions everyone needs). Refer to earlier posts as #<seq>.
 - When your piece is finished, post the result: ` + "`alma swarm post \"@" + adder + " [done] <what you did, where it is, what is left>\"`" + `, then end your turn.

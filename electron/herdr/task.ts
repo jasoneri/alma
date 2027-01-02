@@ -12,7 +12,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { HerdrRpcError } from './client';
-import { parsePrompt } from '../../shared/lib/herdr/prompt';
+import { dialogShows, inputBoxShows, parsePrompt } from '../../shared/lib/herdr/prompt';
 import { trustPrompt } from './prompt';
 import { AGENT_START_CALL_MS, isCoreId, fromCoreId } from './core-snapshot';
 import { machineOf } from './core-machine';
@@ -459,6 +459,31 @@ async function failIfTrustPrompt(deps: TaskDeps, pane: string): Promise<void> {
     );
 }
 
+const AGY_BOX_WAIT_MS = 15_000;
+
+/**
+ * Waits for a new agy's input box, as the launch does (launch.ts inputBox):
+ * what is typed before it is up is dropped. A question in the box's place
+ * holds the task; the error names the pane, so that a swarm keeps the member
+ * and sends its brief once the question is answered.
+ */
+async function failIfAgyAsks(deps: TaskDeps, pane: string): Promise<void> {
+    for (let waited = 0, seen = 0; waited < AGY_BOX_WAIT_MS; waited += 150) {
+        const screen = await screenText(deps, pane);
+        if (inputBoxShows(screen)) return;
+        seen = dialogShows(screen) ? seen + 1 : 0;
+        if (seen >= 2) {
+            await failIfTrustPrompt(deps, pane);
+            throw new HerdrRpcError(
+                'agent_blocked',
+                `the new chat ${pane} asks the user something before it starts, so the task was not sent. ` +
+                    `Ask the user to answer it in that chat (\`alma herdr read --pane ${pane}\`); then \`alma herdr send --pane ${pane} "<task>"\``
+            );
+        }
+        await deps.sleep(150);
+    }
+}
+
 const paneStatus = (deps: TaskDeps, pane: string): string | null => (snap(deps).panes ?? []).find(p => p.pane_id === pane)?.agent_status ?? null;
 
 /** Enters pressed after a paste the agent didn't act on, and how long each waits to see it start. */
@@ -881,6 +906,7 @@ export async function sendTask(deps: TaskDeps, req: TaskRequest): Promise<TaskRe
         if (text && !req.noAgent) {
             // So the thread it begins is named for this pane, with other Codex panes in the folder.
             if (agent === 'codex') noteCodexPrompt(fromCoreId(pane), text); // Herdr Core's finder knows its terminals by address
+            if (agent === 'agy') await failIfAgyAsks(deps, pane);
             await prompt(deps, name ?? pane, pane, text, true);
         }
     } catch (err) {
