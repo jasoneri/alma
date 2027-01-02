@@ -933,6 +933,7 @@ func (s *bashShell) forceKillLater() {
 		s.mu.Unlock()
 		if !finished {
 			s.proc.kill(syscall.SIGKILL)
+			s.giveUpLater()
 		}
 	})
 	s.mu.Lock()
@@ -940,13 +941,39 @@ func (s *bashShell) forceKillLater() {
 	s.mu.Unlock()
 }
 
-// finalize is finalizeShell, at the process's close.
+// giveUpLater ends a force-killed shell that does not close: something it
+// started outlived the kill and holds its output open (Git Bash's children
+// are not in the tree taskkill ends), or it is stuck in the kernel. Such a
+// shell counted as running for good, and so did its thread: a lead never
+// heard that the thread was done (#1867). The call in the foreground has had
+// the same limit (bashKillGiveUp).
+func (s *bashShell) giveUpLater() {
+	t := time.AfterFunc(bashKillGiveUp, func() {
+		log.Printf("[bash] shell %s did not close after it was killed: counted as ended", s.id)
+		s.finalize()
+	})
+	s.mu.Lock()
+	s.timers = append(s.timers, t)
+	s.mu.Unlock()
+}
+
+// finalize is finalizeShell, at the process's close or at giveUpLater's
+// limit, whichever comes first.
 func (s *bashShell) finalize() {
 	s.mu.Lock()
+	if s.finished {
+		s.mu.Unlock()
+		return
+	}
 	s.finished = true
 	s.end = time.Now()
-	s.exitCode = s.proc.exitCode
-	s.signal = s.proc.signal
+	select {
+	case <-s.proc.exited:
+		s.exitCode = s.proc.exitCode
+		s.signal = s.proc.signal
+	default: // killed, and not gone
+		s.signal = "SIGKILL"
+	}
 	for _, t := range s.timers {
 		t.Stop()
 	}

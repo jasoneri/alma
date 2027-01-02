@@ -494,17 +494,36 @@ func (h *leadHost) AlmaStatus(ctx context.Context, id string) *lead.AlmaStatus {
 	return h.AlmaStatusOpt(ctx, id, true)
 }
 
+// leadLeftShellAfter: a thread whose turn is over, with nothing but a command
+// of its own still running in the background, counts as at work this long
+// (its tests may be about to end, and it goes on then). Past it the lead is
+// told how the turn ended: a dev server left running, or a command that
+// hangs, had it wait for a report that was there already (#1867).
+var leadLeftShellAfter = 5 * time.Minute
+
 func (h *leadHost) AlmaStatusOpt(ctx context.Context, id string, includeReply bool) *lead.AlmaStatus {
-	q := "/run-status"
-	if includeReply {
-		q = "/run-status?reply=1"
+	ask := func(q string) *jsonx.Object {
+		status, v := h.s.selfCall(ctx, http.MethodGet, threadPath(id, "/run-status"+q), nil)
+		o, ok := jsonx.AsObject(v)
+		if status != http.StatusOK || !ok {
+			return nil
+		}
+		return o
 	}
-	status, v := h.s.selfCall(ctx, http.MethodGet, threadPath(id, q), nil)
-	o, ok := jsonx.AsObject(v)
-	if status != http.StatusOK || !ok {
+	q, without := "", "?ignoreShells=1"
+	if includeReply {
+		q, without = "?reply=1", "?reply=1&ignoreShells=1"
+	}
+	o := ask(q)
+	if o == nil {
 		return nil
 	}
 	st := &lead.AlmaStatus{}
+	if n := leftShells(o, time.Now()); n > 0 {
+		if o2 := ask(without); o2 != nil && o2.Val("state") != "running" {
+			o, st.LeftRunning = o2, n
+		}
+	}
 	st.State, _ = o.Val("state").(string)
 	if reply, ok := jsonx.AsObject(o.Val("reply")); ok {
 		st.Answered = true
@@ -513,6 +532,32 @@ func (h *leadHost) AlmaStatusOpt(ctx context.Context, id string, includeReply bo
 		}
 	}
 	return st
+}
+
+// leftShells is how many commands a thread left running in the background
+// when they are all that keeps it busy, leadLeftShellAfter past its turn's
+// end; 0 otherwise. o is a run-status answer.
+func leftShells(o *jsonx.Object, now time.Time) int {
+	why, _ := o.Val("reasons").([]any)
+	if len(why) != 1 || why[0] != "background-shell" {
+		return 0
+	}
+	ended, _ := o.Val("endedAt").(string)
+	at, err := time.Parse(time.RFC3339, ended)
+	if err != nil || now.Sub(at) < leadLeftShellAfter {
+		return 0
+	}
+	act, ok := jsonx.AsObject(o.Val("activity"))
+	if !ok {
+		return 0
+	}
+	switch n := act.Val("backgroundShells").(type) {
+	case float64:
+		return int(n)
+	case int:
+		return n
+	}
+	return 0
 }
 
 func (h *leadHost) WaitsOnUser(_ context.Context, id string) (bool, error) {

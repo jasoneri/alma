@@ -597,6 +597,7 @@ type reportItem struct {
 	lastReply *string
 	asks      string // what it waits for ("" = not known)
 	pull      string // its pull request, in a line ("" = none known)
+	left      int    // commands it left running in the background
 }
 
 var stateWords = map[string]string{
@@ -642,6 +643,13 @@ func reportText(items []reportItem, remaining int) string {
 		}
 		if it.pull != "" {
 			lines = append(lines, it.pull)
+		}
+		if it.left > 0 {
+			what := "A command it started is"
+			if it.left > 1 {
+				what = itoa(it.left) + " commands it started are"
+			}
+			lines = append(lines, what+" still running in the background. The thread goes on by itself, and you hear from it again, when that ends; have it stopped if nothing needs it.")
 		}
 	}
 	left := "No other thread is working."

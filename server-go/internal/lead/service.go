@@ -150,6 +150,9 @@ type AlmaStatus struct {
 	State    string
 	Reply    *string
 	Answered bool
+	// LeftRunning is how many commands it left running in the background
+	// though its turn is over and State says how that ended.
+	LeftRunning int
 }
 
 // Pane is a herdr chat in the snapshot; "" fields are null.
@@ -378,6 +381,8 @@ type liveRec struct {
 	// at askAt.
 	Ask   *Ask
 	askAt int64
+	// Left is AlmaStatus.LeftRunning.
+	Left int
 }
 
 type pendRec struct {

@@ -205,6 +205,7 @@ type fakeThread struct {
 	effort                       string
 	reply                        *string
 	messages                     []Message
+	left                         int // commands still running though its turn is over
 }
 
 type sentAlma struct{ threadID, text, from string }
@@ -278,7 +279,7 @@ func (f *fake) AlmaStatus(_ context.Context, id string) *AlmaStatus {
 	if t == nil {
 		return nil
 	}
-	return &AlmaStatus{State: t.state, Reply: t.reply, Answered: t.reply != nil && *t.reply != ""}
+	return &AlmaStatus{State: t.state, Reply: t.reply, Answered: t.reply != nil && *t.reply != "", LeftRunning: t.left}
 }
 
 func (f *fake) WaitsOnUser(context.Context, string) (bool, error) { return false, nil }

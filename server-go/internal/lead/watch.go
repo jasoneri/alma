@@ -42,7 +42,11 @@ func (s *Service) setLive(ref, state string, lastReply *string, title string) {
 	if prev != nil && prev.State == state {
 		updated, ask, askAt = prev.Updated, prev.Ask, prev.askAt
 	}
-	s.live[ref] = &liveRec{State: state, LastReply: reply, Report: report, Updated: updated, Title: title, Ask: ask, askAt: askAt}
+	left := 0
+	if prev != nil {
+		left = prev.Left
+	}
+	s.live[ref] = &liveRec{State: state, LastReply: reply, Report: report, Updated: updated, Title: title, Ask: ask, askAt: askAt, Left: left}
 }
 
 // liveState is a thread's state as last seen this run, else def; s.mu held.
@@ -271,6 +275,11 @@ func (s *Service) refreshOne(ctx context.Context, ref string, p *Ref, panes map[
 			waits = err == nil && w
 		}
 		s.setSeen(ctx, ref, p, almaState(st.State, waits, st.Answered, false), st.Reply, "")
+		s.lock()
+		if lv := s.live[ref]; lv != nil {
+			lv.Left = st.LeftRunning
+		}
+		s.mu.Unlock()
 		return
 	}
 	s.lock()
@@ -692,7 +701,11 @@ func (s *Service) deliverReports(ctx context.Context) {
 				} else if lr, ok := v.Val("lastReply").(string); ok {
 					reply = &lr
 				}
-				items = append(items, reportItem{n: c.N, title: str(v.Val("title")), agent: c.Agent, computer: comp, state: state, lastReply: reply, asks: s.live[c.Ref].asks(), pull: s.pullReport(c)})
+				left := 0
+				if lv := s.live[c.Ref]; lv != nil {
+					left = lv.Left
+				}
+				items = append(items, reportItem{left: left, n: c.N, title: str(v.Val("title")), agent: c.Agent, computer: comp, state: state, lastReply: reply, asks: s.live[c.Ref].asks(), pull: s.pullReport(c)})
 				break
 			}
 		}
