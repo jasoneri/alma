@@ -1,4 +1,4 @@
-# 919: A finished thread stayed "working" for its lead
+# 920: A finished thread stayed "working" for its lead
 
 Reported in GitHub #1867 (Windows, 0.4.3290): a thread started with `alma lead
 spawn --agent alma` ended its turn and its report was there to read, but `alma

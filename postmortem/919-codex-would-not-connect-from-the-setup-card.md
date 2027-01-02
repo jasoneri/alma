@@ -1,4 +1,4 @@
-# 918: Codex would not connect from the setup card
+# 919: Codex would not connect from the setup card
 
 - **Shipped in**: every version until the one with this fix
 - **Reported by**: yangxu52 on GitHub (#1292)
@@ -76,3 +76,14 @@ The same walk on Windows, in a folder with a space in its name:
   its name where the error is made.
 - Scripts for Windows get run on Windows, called the way the real caller calls
   them, from another folder, with a space in the path.
+
+## The same network, one button over (alma-releases#1209)
+
+"Install Codex" failed with `timeout` for the same reason: a fixed limit on a
+download whose length nobody knows. Codex's installer gives its first address
+300 seconds, then starts from zero at GitHub; ours ended the whole run at ten
+minutes. `RunInstaller` now asks, at the limit, whether anything still moves
+(new files growing, output), and ends only `installIdle` after the last of it.
+On a Mac it had also never seen the download: a bare `mktemp -d` there ignores
+`TMPDIR`. A limit on a download belongs on its standing still, not on its
+length.
