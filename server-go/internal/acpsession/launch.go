@@ -699,10 +699,10 @@ func (h Host) npxExecutable() string {
 		return "npx"
 	}
 	_, p := h.AugmentedAcpPath()
-	for _, c := range h.commandCandidatesIn("npx", p) {
-		if !h.npxIsBroken(c) {
-			return c
-		}
+	// Not the next one found when the first is broken: Alma's own is the one
+	// that was seen to work, and only the connect test tries a second way.
+	if c := h.commandCandidatesIn("npx", p); len(c) > 0 && !h.npxIsBroken(c[0]) {
+		return c[0]
 	}
 	if own != "" {
 		return own

@@ -34,6 +34,10 @@ func packagedHost(t *testing.T, env map[string]string) (h Host, rt string) {
 	return h, rt
 }
 
+// firstDir is the folder looked in before every other, /usr/local/bin
+// included, where a CI machine has an npx of its own.
+func firstDir(h Host) string { return filepath.Join(h.Home, ".local", "bin") }
+
 func skipWithSystemNpx(t *testing.T, h Host) {
 	t.Helper()
 	_, p := h.AugmentedAcpPath()
@@ -68,14 +72,16 @@ func TestOwnNpxWhereThereIsNone(t *testing.T) {
 }
 
 // The npx found is taken first; one that turned out not to work is left
-// alone from then on.
+// alone from then on, and Alma's is used, not another one nobody has tried.
 func TestBrokenNpxGivesWayToAlmas(t *testing.T) {
-	bin := t.TempDir()
-	h, _ := packagedHost(t, map[string]string{"PATH": bin, "PATHEXT": ".COM;.EXE;.BAT;.CMD"})
-	shim := filepath.Join(bin, "npx")
+	second := t.TempDir()
+	h, _ := packagedHost(t, map[string]string{"PATH": second, "PATHEXT": ".COM;.EXE;.BAT;.CMD"})
+	name := "npx"
 	if h.win() {
-		shim += ".cmd"
+		name += ".cmd"
 	}
+	shim := filepath.Join(firstDir(h), name)
+	writeExe(t, filepath.Join(second, name), []byte("#!/bin/sh\nexit 1\n"))
 	writeExe(t, shim, []byte("#!/bin/sh\necho 'Node.js runtime not found'; exit 1\n"))
 	l := h.ResolveAcpLaunch("claude-code-acp", []string{"--x"})
 	if !h.sameDir(h.npxOf(l.SpawnableCommand), shim) && h.npxOf(l.SpawnableCommand) != "npx" {
@@ -114,16 +120,12 @@ func TestFolderCalledNpxIsNotNpx(t *testing.T) {
 // Codex is on the computer: the adapter alone is fetched and runs on it; its
 // whole install is the other way, and the one taken once it is there.
 func TestCodexAdapterRunsOnTheCodexHere(t *testing.T) {
-	bin := t.TempDir()
-	h, rt := packagedHost(t, map[string]string{"PATH": bin, "PATHEXT": ".COM;.EXE;.BAT;.CMD"})
-	codex := filepath.Join(bin, "codex")
+	h, rt := packagedHost(t, map[string]string{"PATHEXT": ".COM;.EXE;.BAT;.CMD"})
+	codex := filepath.Join(firstDir(h), "codex")
 	if h.win() {
 		codex += ".exe"
 	}
 	writeExe(t, codex, []byte("codex"))
-	if c := h.commandCandidatesIn("codex-acp", h.getenv("PATH")); len(c) > 0 {
-		t.Fatal(c)
-	}
 	l := h.ResolveAcpLaunch("codex-acp", []string{"--y"})
 	if l.Launcher == "local" {
 		t.Skip("this computer has the adapter itself:", l.Command)

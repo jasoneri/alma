@@ -87,3 +87,14 @@ minutes. `RunInstaller` now asks, at the limit, whether anything still moves
 On a Mac it had also never seen the download: a bare `mktemp -d` there ignores
 `TMPDIR`. A limit on a download belongs on its standing still, not on its
 length.
+
+## Two broken ones, found by CI
+
+After the first release the test for a broken npx went red on CI, which has an
+npx of its own in `/usr/local/bin`. That folder is looked in before `PATH`, so
+the test's shim was not the first one: the test wasn't closed off from the
+machine, and neither test Mac has an npx there. Closing it off showed a real
+gap. With the first npx marked as broken, a Mac or Linux computer went on to
+the next one it found, and only the connect test tries a second way: with two
+broken ones Codex connected and the first message failed. Alma's own is used
+now as soon as the one found is broken, as on Windows already.
