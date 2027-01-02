@@ -113,6 +113,15 @@ func (h Host) ownCodexLaunch(args []string) (SpawnableCommand, bool) {
 	if !fileExists(script) {
 		return SpawnableCommand{}, false
 	}
+	// npx hands the program it starts to a shell as it is, so a path with a
+	// space in it ends there. cmd.exe would need quotes inside the quotes of
+	// two more command lines: on Windows it is the `node` beside Alma's npx,
+	// which BuildAcpEnv puts first on PATH.
+	if h.win() {
+		node = "node"
+	} else {
+		node = "'" + strings.ReplaceAll(node, "'", `'\''`) + "'"
+	}
 	a := BuiltinAcpAgents["codex-acp"]
 	return h.ResolveSpawnable(npx, append([]string{
 		"-y", "--omit=optional", "--package=" + a.PackageName + "@" + a.NpxVersion, node, script,
@@ -267,8 +276,11 @@ func (d *NpxDownload) each(f func(file string, size int64)) {
 	for _, dir := range d.dirs {
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
-			if fi, err := e.Info(); err == nil && !fi.IsDir() {
-				f(filepath.Join(dir, e.Name()), fi.Size())
+			// Not e.Info(): on Windows a folder lists a file that is still
+			// being written at its size when it was opened, 0.
+			name := filepath.Join(dir, e.Name())
+			if fi, err := os.Stat(name); err == nil && !fi.IsDir() {
+				f(name, fi.Size())
 			}
 		}
 	}

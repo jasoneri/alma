@@ -57,6 +57,16 @@ function runWhole() {
     child.on('exit', code => process.exit(code ?? 1));
 }
 
+// On Windows Alma put this folder first on PATH, for the `node` npx starts
+// this with (ownnpx.go). Codex's own commands find the person's Node again.
+if (process.platform === 'win32') {
+    const own = dirname(fileURLToPath(import.meta.url)).toLowerCase();
+    const dirs = (process.env.PATH ?? '').split(delimiter);
+    const at = dirs.findIndex(dir => dir.toLowerCase() === own);
+    if (at >= 0) dirs.splice(at, 1);
+    process.env.PATH = dirs.join(delimiter);
+}
+
 // npx puts the .bin folder of what it installed first on PATH.
 const root = (process.env.PATH ?? process.env.Path ?? '')
     .split(delimiter)

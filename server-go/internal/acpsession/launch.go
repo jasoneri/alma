@@ -755,12 +755,12 @@ func (h Host) BuildAcpEnv(resolvedCommand string, apiEnv map[string]*string, res
 		out["NPM_CONFIG_CACHE"] = h.AcpNpmCacheDir()
 	}
 	if runsOwnCodex(resolvedArgs) { // ownnpx.go
-		if !h.win() { // where a whole install goes (own-codex.mjs)
-			out["ALMA_NPX_CACHE"] = h.AcpNpmCacheDir()
-		}
 		out["npm_config_cache"] = h.ownCodexCacheDir()
-		if !h.win() { // its names don't tell capitals apart
+		if h.win() { // the `node` of ownCodexLaunch
+			out[key] = filepath.Dir(h.OwnNpx()) + h.delim() + out[key]
+		} else {
 			out["NPM_CONFIG_CACHE"] = h.ownCodexCacheDir()
+			out["ALMA_NPX_CACHE"] = h.AcpNpmCacheDir() // where a whole install goes (own-codex.mjs)
 		}
 		out["CODEX_PATH"] = h.ownCodex()
 	}

@@ -136,8 +136,16 @@ func TestCodexAdapterRunsOnTheCodexHere(t *testing.T) {
 		t.Error("not seen as the current adapter")
 	}
 	env := h.BuildAcpEnv(l.Command, nil, l.Args)
-	if env["CODEX_PATH"] != codex || env["npm_config_cache"] != h.ownCodexCacheDir() {
+	if !strings.EqualFold(env["CODEX_PATH"], codex) || env["npm_config_cache"] != h.ownCodexCacheDir() {
 		t.Errorf("env: %q %q", env["CODEX_PATH"], env["npm_config_cache"])
+	}
+	// What npx starts has to get past a shell, in a folder with a space too.
+	if h.win() {
+		if own := filepath.Join(rt, ownNpxDir) + h.delim(); !slices.Contains(l.Args, "node") || !strings.HasPrefix(env[h.pathEnvKey()], own) {
+			t.Errorf("its node: %v, PATH %q", l.Args, env[h.pathEnvKey()])
+		}
+	} else if !slices.Contains(l.Args, "'"+filepath.Join(rt, "alma-server")+"'") {
+		t.Errorf("its node: %v", l.Args)
 	}
 	if want := h.AcpNpmCacheDir(); !h.win() && env["ALMA_NPX_CACHE"] != want {
 		t.Errorf("a whole install goes to %q, want %q", env["ALMA_NPX_CACHE"], want)

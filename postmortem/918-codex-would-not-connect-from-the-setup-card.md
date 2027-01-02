@@ -50,6 +50,23 @@ Both came out in a run of the real package with no Node and no npx on PATH.
 - An agent that answers "sign in first" counted as a failed start, so the npx
   that had just started it was not remembered as the working one.
 
+## Four more that only real Windows showed
+
+The same walk on Windows, in a folder with a space in its name:
+
+- `%~dp0` in a `.cmd` that is found on PATH and called by its bare name in
+  quotes is the *current* folder (npm/cmd-shim#10). Our `npx.cmd` looked for
+  Alma's Node beside whatever folder it was called from. Inside a `CALL`ed
+  label it is the script's own folder, which is how npm's own scripts do it.
+- npx gives the program it runs to a shell without quotes. Alma's Node in
+  `C:\Users\First Last\…` failed, and only the 178 MB install was left. It is
+  quoted now, and on Windows found on PATH as `node`.
+- A folder listing says a file that is still being written has 0 bytes, so the
+  card showed no progress. Each file is asked for its size.
+- Ending the agent ended the `cmd.exe` its `.cmd` ran in, not the npm below it:
+  a download that was called off went on. The whole tree is ended now
+  (`ai/acp/proc_windows.go`), for every agent that fails to start.
+
 ## Lessons
 
 - A tool the app starts by name (`npx`, `git`, `python`) is a dependency of
@@ -57,3 +74,5 @@ Both came out in a run of the real package with no Node and no npx on PATH.
 - A time limit around a download has to follow the download.
 - An event with the reason "other" says that we don't know. Give the reason
   its name where the error is made.
+- Scripts for Windows get run on Windows, called the way the real caller calls
+  them, from another folder, with a space in the path.

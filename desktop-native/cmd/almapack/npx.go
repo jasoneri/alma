@@ -25,13 +25,18 @@ var ownCodexMJS []byte
 // npxUnix and npxWindows run npm's npx on Alma's Node, whatever other Node is
 // on PATH. On Windows that Node is alma-server.exe, so `node`, which npm's
 // own .cmd shims start, comes along as nodeWindows.
+//
+// In a .cmd found on PATH under its bare name in quotes, as npm's shims call
+// "node", %~dp0 is the current folder; only inside a CALLed label is it the
+// script's own (npm/cmd-shim#10).
 const (
 	npxUnix = `#!/bin/sh
 dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 exec "$dir/../node" "$dir/node_modules/npm/bin/npx-cli.js" "$@"
 `
-	npxWindows  = "@ECHO off\r\n\"%~dp0..\\" + z1ServerName + ".exe\" \"%~dp0node_modules\\npm\\bin\\npx-cli.js\" %*\r\n"
-	nodeWindows = "@ECHO off\r\n\"%~dp0..\\" + z1ServerName + ".exe\" %*\r\n"
+	ownDirWindows = "@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET \"dp0=%~dp0\"\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"
+	npxWindows    = ownDirWindows + "\"%dp0%..\\" + z1ServerName + ".exe\" \"%dp0%node_modules\\npm\\bin\\npx-cli.js\" %*\r\n"
+	nodeWindows   = ownDirWindows + "\"%dp0%..\\" + z1ServerName + ".exe\" %*\r\n"
 )
 
 // npmDirs is where the npm of a Node distribution is, seen from its binary.

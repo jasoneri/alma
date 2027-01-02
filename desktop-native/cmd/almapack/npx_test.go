@@ -38,7 +38,7 @@ func TestStageNpx(t *testing.T) {
 		}
 		for _, n := range names {
 			b, _ := os.ReadFile(filepath.Join(dir, "own-npx", n))
-			if goos == "windows" && !strings.Contains(string(b), `"%~dp0..\alma-server.exe"`) {
+			if goos == "windows" && !strings.Contains(string(b), `"%dp0%..\alma-server.exe"`) {
 				t.Errorf("%s runs %q", n, b)
 			}
 			if fi, _ := os.Stat(filepath.Join(dir, "own-npx", n)); runtime.GOOS != "windows" && fi.Mode()&0o111 == 0 {
@@ -78,5 +78,21 @@ func TestStagedNpxRuns(t *testing.T) {
 	out, err := c.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), ".") {
 		t.Fatalf("npx --version: %s %v", out, err)
+	}
+	if p.goos != "windows" {
+		return
+	}
+	// Found on PATH under its bare name, called from another folder.
+	for _, name := range []string{"npx", "node"} {
+		f := filepath.Join(t.TempDir(), "call.cmd")
+		if err := os.WriteFile(f, []byte("@\""+name+"\" --version\r\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		c := exec.Command("cmd.exe", "/d", "/c", f)
+		c.Dir = t.TempDir()
+		c.Env = append(os.Environ(), `PATH=C:\Windows\System32;`+filepath.Join(dir, "own-npx"))
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Errorf("%s by its name: %s %v", name, out, err)
+		}
 	}
 }
