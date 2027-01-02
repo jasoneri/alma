@@ -138,11 +138,14 @@ func (a *App) provModelsSection(c *ui.Context, p *theme.Palette, st *provState, 
 			}
 		}
 		if cfg.fetch {
-			icon := siProvRefreshCw
+			icon, label := siProvRefreshCw, provT("settings.providersUi.fetch")
 			if loading {
 				icon = siProvLoader2
+				if got := frQsGot(st.gotMod[id]); got != "" {
+					label = got
+				}
 			}
-			if mgBtn(c.Key("fetch"), p, btnOpt{V: btnGhost, Sm: true, Icon: icon, Spin: loading, Label: provT("settings.providersUi.fetch"), Disabled: loading}).
+			if mgBtn(c.Key("fetch"), p, btnOpt{V: btnGhost, Sm: true, Icon: icon, Spin: loading, Label: label, Disabled: loading}).
 				Height(sgActH).Clicked() && !loading {
 				a.provFetchModels(st, id)
 			}
@@ -436,10 +439,17 @@ func (a *App) provFetchModels(st *provState, id string) {
 		return
 	}
 	st.loadingMod[id] = true
+	delete(st.gotMod, id)
 	delete(st.modelsErr, id)
+	name := id
+	if x := st.byID(id); x != nil {
+		name = x.Name
+	}
 	client := a.client
 	go func() {
-		r, err := client.ProvFetchModels(a.ctx, id)
+		r, err := client.ProvFetchModels(a.ctx, id, func(n int64) {
+			a.update(func() { st.gotMod[id] = n })
+		})
 		a.update(func() {
 			st.loadingMod[id] = false
 			if err != nil {
@@ -447,6 +457,9 @@ func (a *App) provFetchModels(st *provState, id string) {
 				var pe *api.ProvError
 				if errors.As(err, &pe) {
 					e.msg, e.details = pe.Message, pe.Details
+				}
+				if why, _ := frQsAgentWhy(name, err); why != "" {
+					e.msg, e.details = why, ""
 				}
 				if e.msg == "" {
 					e.msg = provT("settings.providersUi.fetchModelsFailed")

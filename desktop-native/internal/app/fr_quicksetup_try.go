@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"slices"
 	"strconv"
@@ -43,6 +44,7 @@ type frQsTry struct {
 	bases []string
 	keyed bool // a pasted key: a model has to answer with it
 	done  func(failed string)
+	got   func(bytes int64) // hears of an agent's download (frQsRun)
 }
 
 // frQsRun runs a try off the UI thread.
@@ -52,15 +54,29 @@ func (a *App) frQsRun(t frQsTry) {
 		return
 	}
 	st := &a.cv.qs
-	st.busy, st.err = t.id, ""
+	ctx, cancel := context.WithCancel(a.ctx)
+	st.busy, st.err, st.got, st.slow, st.stop = t.id, "", 0, false, cancel
+	here := func(fn func()) { // while this try goes on
+		a.update(func() {
+			if ctx.Err() == nil {
+				fn()
+			}
+		})
+	}
+	slow := time.AfterFunc(frQsSlow, func() { here(func() { st.slow = true }) })
+	if !t.keyed {
+		t.got = func(n int64) { here(func() { st.got = n }) }
+	}
 	go func() {
-		pr, undo, err := t.open(a.ctx)
+		defer cancel()
+		defer slow.Stop()
+		pr, undo, err := t.open(ctx)
 		var chosen []string
 		var avail []map[string]any
 		if err == nil {
-			chosen, avail, err = frQsModels(a.ctx, cl, pr, t)
+			chosen, avail, err = frQsModels(ctx, cl, pr, t)
 			if err == nil {
-				_, err = cl.ProvUpdateModels(a.ctx, pr.ID, chosen, avail)
+				_, err = cl.ProvUpdateModels(ctx, pr.ID, chosen, avail)
 			}
 			if err != nil {
 				undo(context.WithoutCancel(a.ctx))
@@ -84,8 +100,16 @@ func (a *App) frQsRun(t frQsTry) {
 // frQsFailed says why a try failed.
 func (a *App) frQsFailed(t frQsTry, err error, refused bool) {
 	st := &a.cv.qs
-	why, reason := "", "other"
+	agent, reason := frQsAgentWhy(t.name, err)
+	if reason == "" {
+		reason = "other"
+	}
+	why := ""
 	switch {
+	case errors.Is(err, context.Canceled): // the user's own Cancel
+		reason = "canceled"
+	case agent != "":
+		why = agent
 	case refused:
 		reason = "refused"
 		why = i18n.T("main.quickSetup.keyRefused", "{{provider}} didn't accept this key. Check that it's complete and still active.", "provider", t.name)
@@ -100,7 +124,7 @@ func (a *App) frQsFailed(t frQsTry, err error, refused bool) {
 	}
 	// The kind of failure only: an error's own words can hold an address.
 	a.gb1Track("quick_setup_failed", map[string]any{"provider": t.id, "how": t.how, "reason": reason})
-	st.busy = ""
+	st.busy, st.stop = "", nil
 	a.cv.provDirty = true
 	if t.done != nil {
 		t.done(why)
@@ -113,7 +137,7 @@ func (a *App) frQsFailed(t frQsTry, err error, refused bool) {
 // the card's fields empty again.
 func (a *App) frQsConnected(model string) {
 	st := &a.cv.qs
-	st.busy, st.key, st.pick, st.base = "", "", "", ""
+	st.busy, st.key, st.pick, st.base, st.stop = "", "", "", "", nil
 	// With no model on, a default that stands is of one that is gone.
 	if a.defaultModel == "" || a.modelsLoaded && len(a.models) == 0 {
 		a.defaultModel = model
@@ -136,7 +160,7 @@ func (a *App) frQsConnected(model string) {
 // frQsModels reads the provider's models and picks the ones to switch on,
 // the one that answered first.
 func frQsModels(ctx context.Context, cl *api.Client, pr *api.ProvConfig, t frQsTry) ([]string, []map[string]any, error) {
-	ids, avail, err := frQsList(ctx, cl, pr.ID)
+	ids, avail, err := frQsList(ctx, cl, pr.ID, t.got)
 	for _, base := range t.bases {
 		if err == nil || frQsKeyRefused(err) {
 			break
@@ -145,7 +169,7 @@ func frQsModels(ctx context.Context, cl *api.Client, pr *api.ProvConfig, t frQsT
 			return nil, nil, uerr
 		}
 		var again error
-		if ids, avail, again = frQsList(ctx, cl, pr.ID); again == nil || frQsKeyRefused(again) {
+		if ids, avail, again = frQsList(ctx, cl, pr.ID, nil); again == nil || frQsKeyRefused(again) {
 			err = again
 		}
 	}
@@ -203,8 +227,8 @@ func frQsTest(ctx context.Context, cl *api.Client, id, model string) error {
 
 // frQsList is a provider's models: the ids a chat can use, and the whole
 // list to keep.
-func frQsList(ctx context.Context, cl *api.Client, id string) ([]string, []map[string]any, error) {
-	r, err := cl.ProvFetchModels(ctx, id)
+func frQsList(ctx context.Context, cl *api.Client, id string, got func(int64)) ([]string, []map[string]any, error) {
+	r, err := cl.ProvFetchModels(ctx, id, got)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -102,6 +102,7 @@ type provState struct {
 	modelSearch string
 	avail       map[string][]provModel // availableModelsWithCapabilities
 	loadingMod  map[string]bool
+	gotMod      map[string]int64 // bytes downloaded for the agent that is asked
 	modelsErr   map[string]provModelsErr
 	errDetails  map[string]bool // the error's details are open
 	testing     map[string]bool
@@ -172,6 +173,7 @@ func (a *App) provState() *provState {
 	if st.avail == nil {
 		st.avail = map[string][]provModel{}
 		st.loadingMod = map[string]bool{}
+		st.gotMod = map[string]int64{}
 		st.modelsErr = map[string]provModelsErr{}
 		st.errDetails = map[string]bool{}
 		st.testing = map[string]bool{}
@@ -731,6 +733,9 @@ func (a *App) provTrigger(c *ui.Context, p *theme.Palette, st *provState, it pro
 func (a *App) provUseHere(c *ui.Context, p *theme.Palette, st *provState, d *provDef) {
 	qs := &a.cv.qs
 	if qs.busy == d.id {
+		if qs.got >= frQsGotMin { // no room for more beside the name
+			ui.Text(c, w1FormatBytes(qs.got>>20<<20)).FontSize(textXs).LineHeight(lhXs).TextColor(p.MutedForeground).Shrink(0)
+		}
 		ui.Spinner(c).FontSize(textXs).TextColor(p.MutedForeground).Shrink(0)
 		return
 	}

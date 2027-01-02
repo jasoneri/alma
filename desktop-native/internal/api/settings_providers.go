@@ -134,6 +134,9 @@ type ProvError struct {
 	Status  int
 	Message string
 	Details string
+	// Reason is why an agent couldn't be asked for its models: no_program,
+	// sign_in, download, timeout or exited; "" from an older server.
+	Reason string
 }
 
 func (e *ProvError) Error() string { return e.Message }
@@ -174,6 +177,7 @@ func (c *Client) provDo(ctx context.Context, timeout time.Duration, method, path
 			Error   string `json:"error"`
 			Message string `json:"message"`
 			Details any    `json:"details"`
+			Reason  string `json:"reason"`
 		}
 		_ = json.Unmarshal(data, &e)
 		msg := e.Error
@@ -186,7 +190,7 @@ func (c *Client) provDo(ctx context.Context, timeout time.Duration, method, path
 		if msg == "" {
 			msg = http.StatusText(resp.StatusCode)
 		}
-		pe := &ProvError{Status: resp.StatusCode, Message: msg}
+		pe := &ProvError{Status: resp.StatusCode, Message: msg, Reason: e.Reason}
 		switch d := e.Details.(type) {
 		case string:
 			pe.Details = d
@@ -298,13 +302,52 @@ func (c *Client) ProvModels(ctx context.Context, id string) (*ProvModels, error)
 }
 
 // ProvFetchModels is POST /api/providers/:id/models/fetch: the provider's
-// model list, fetched from it now.
-func (c *Client) ProvFetchModels(ctx context.Context, id string) (*ProvModels, error) {
+// model list, fetched from it now. A coding agent is started for it, and
+// downloaded first where it has to be: got (nil: not asked) hears how many
+// bytes came in. The server ends one that gets nowhere.
+func (c *Client) ProvFetchModels(ctx context.Context, id string, got func(bytes int64)) (*ProvModels, error) {
+	if got != nil {
+		pctx, stop := context.WithCancel(ctx)
+		defer stop()
+		go c.provFetchProgress(pctx, id, got)
+	}
 	var out ProvModels
-	if err := c.provDo(ctx, 2*time.Minute, http.MethodPost, provPath(id, "models", "fetch"), map[string]any{}, &out); err != nil {
+	if err := c.provDo(ctx, provFetchWait, http.MethodPost, provPath(id, "models", "fetch"), map[string]any{}, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil
+}
+
+// provFetchWait is past the server's own end of a slow download (30 minutes
+// a try); provFetchTick is how often its progress is read.
+var (
+	provFetchWait = 65 * time.Minute
+	provFetchTick = time.Second
+)
+
+// provFetchProgress reads GET /api/providers/:id/models/fetch/progress until
+// ctx ends; a server without it is asked once.
+func (c *Client) provFetchProgress(ctx context.Context, id string, got func(bytes int64)) {
+	t := time.NewTicker(provFetchTick)
+	defer t.Stop()
+	last := int64(0)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		var out struct {
+			Bytes int64 `json:"bytes"`
+		}
+		if err := c.provDo(ctx, 10*time.Second, http.MethodGet, provPath(id, "models", "fetch", "progress"), nil, &out); err != nil {
+			return
+		}
+		if out.Bytes > last && ctx.Err() == nil {
+			last = out.Bytes
+			got(last)
+		}
+	}
 }
 
 // ProvUpdateModels is PUT /api/providers/:id/models: the enabled model

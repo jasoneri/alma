@@ -55,7 +55,10 @@ type frQsState struct {
 	pick string // the chip chosen for the key; "" follows the guess
 	base string // the address of a service of the user's own (frQsCustom)
 
-	busy string // the provider id being connected
+	busy string             // the provider id being connected
+	got  int64              // bytes downloaded for it (fr_quicksetup_agent.go)
+	slow bool               // it takes long: Cancel shows
+	stop context.CancelFunc // ends it
 	err  string
 
 	focusKey bool // the chip or the pasted address asks for the key next
@@ -186,7 +189,7 @@ func frQsUseRow(c *ui.Context, p *theme.Palette, st *frQsState, id, name string,
 		logo()
 		ui.Text(c, name).Grow(1).MinWidth(0).MaxLines(1).TextAlign(ui.Start).FontSize(textSm).LineHeight(lhSm).TextColor(p.Foreground)
 		if st.busy == id {
-			ui.Spinner(c).FontSize(textSm).TextColor(p.MutedForeground).Margin(0, 9.75)
+			frQsBusyMark(c, p, st)
 			return
 		}
 		if sButton(c.Key("qs-use-"+id), p, btnOutlineSm, i18n.T("main.quickSetup.use", "Use"), st.busy != "").Clicked() && st.busy == "" {
@@ -254,7 +257,7 @@ func (a *App) frQsKeyRow(c *ui.Context, p *theme.Palette, st *frQsState) {
 			ux23Reveal(c, p, &st.show, swControlH)
 		}
 		if st.busy != "" && st.busy == target && (key != "" || custom) {
-			ui.Spinner(c).FontSize(textSm).TextColor(p.MutedForeground).Margin(0, 9.75)
+			frQsBusyMark(c, p, st)
 			return
 		}
 		if sButton(c.Key("qs-connect"), p, btnPrimary, i18n.T("main.quickSetup.connect", "Connect"), !ready).Clicked() {
